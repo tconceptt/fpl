@@ -49,7 +49,6 @@ const events = [
   event(3, "2026-08-31T22:30:00Z"),
   event(4, "2026-09-12T12:30:00Z", false),
 ];
-const october = new Date("2026-10-05T10:00:00Z");
 
 describe("monthOf", () => {
   it("assigns a gameweek to the EAT month its deadline falls in", () => {
@@ -65,7 +64,7 @@ describe("computeManagersOfTheMonth", () => {
       manager(2, "Ben", [[1, 55], [2, 48], [3, 70]]), // wins GW2 on net; wins GW3
       manager(3, "Cara", [[1, 30], [2, 30], [3, 30]]),
     ];
-    const months = computeManagersOfTheMonth(managers, events, october);
+    const months = computeManagersOfTheMonth(managers, events);
     expect(months.map((m) => m.label)).toEqual(["August 2026"]);
     const august = months[0];
     expect(august.gameweeks).toEqual([1, 2]);
@@ -82,18 +81,26 @@ describe("computeManagersOfTheMonth", () => {
       manager(1, "Amy", [[1, 60], [2, 40]]),
       manager(2, "Ben", [[1, 60], [2, 50]]),
     ];
-    const [august] = computeManagersOfTheMonth(managers, events.slice(0, 2), october);
+    const [august] = computeManagersOfTheMonth(managers, events.slice(0, 2));
     expect(august.standings.map((s) => [s.player_name, s.wins, s.wonGameweeks])).toEqual([
       ["Ben", 2, [1, 2]],
       ["Amy", 1, [1]],
     ]);
   });
 
-  it("skips the current month and any month FPL has not finished checking", () => {
+  it("awards the current month once every gameweek in it is settled", () => {
+    const managers = [manager(1, "Amy", [[1, 60], [2, 40], [3, 50]])];
+    // GW3's deadline is 31 Aug EAT, so it's September's gameweek; GW4
+    // hasn't happened yet, but September's last played gameweek has.
+    const months = computeManagersOfTheMonth(managers, events.slice(0, 3));
+    expect(months.map((m) => m.label)).toEqual(["August 2026", "September 2026"]);
+  });
+
+  it("holds a month back until every gameweek in it FPL has checked", () => {
     const managers = [manager(1, "Amy", [[1, 60], [2, 40], [3, 50], [4, 20]])];
-    expect(computeManagersOfTheMonth(managers, events, new Date("2026-09-20T10:00:00Z"))).toHaveLength(1);
+    expect(computeManagersOfTheMonth(managers, events)).toHaveLength(1);
     const unchecked = [event(1, "2026-08-21T17:30:00Z"), event(2, "2026-08-28T17:30:00Z", false)];
-    expect(computeManagersOfTheMonth(managers, unchecked, october)).toHaveLength(0);
+    expect(computeManagersOfTheMonth(managers, unchecked)).toHaveLength(0);
   });
 });
 
@@ -114,11 +121,13 @@ function play(chip: ChipPlayInput["chip"], picks: TeamDetails, finished = true, 
 const livePoints = new Map(live.elements.map((el) => [el.id, el.stats.total_points]));
 
 describe("scoreChipPlay", () => {
-  it("bench boost counts the four bench players' points", () => {
-    const expected = bboostPicks.picks.filter((p) => p.position >= 12).reduce((s, p) => s + (livePoints.get(p.element) ?? 0), 0);
+  it("bench boost counts the whole team's points, bench included", () => {
+    const expected = bboostPicks.picks.reduce((s, p) => s + (livePoints.get(p.element) ?? 0) * p.multiplier, 0);
+    const benchOnly = bboostPicks.picks.filter((p) => p.position >= 12).reduce((s, p) => s + (livePoints.get(p.element) ?? 0), 0);
     const scored = scoreChipPlay(play("bboost", bboostPicks));
     expect(scored.points).toBe(expected);
-    expect(scored.detail).toBe("bench");
+    expect(scored.points).toBeGreaterThan(benchOnly);
+    expect(scored.detail).toBe("team");
   });
 
   it("triple captain counts the tripled captain score", () => {
@@ -144,9 +153,14 @@ describe("scoreChipPlay", () => {
 
 describe("computeChipMaster", () => {
   it("ranks managers by total chip points and keeps the per-chip breakdown", () => {
-    const rows = computeChipMaster([play("bboost", bboostPicks, true, 1), play("freehit", bboostPicks, false, 2)]);
+    const rows = computeChipMaster([
+      play("bboost", bboostPicks, true, 1),
+      play("freehit", bboostPicks, false, 2),
+      play("3xc", bboostPicks, true, 2),
+    ]);
     expect(rows.map((r) => r.player_name)).toEqual(["Ben", "Amy"]);
     expect(rows[0].provisional).toBe(true);
+    expect(rows[0].plays).toHaveLength(2);
     expect(rows[1].plays).toHaveLength(1);
   });
 });

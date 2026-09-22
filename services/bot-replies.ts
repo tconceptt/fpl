@@ -162,7 +162,7 @@ export function formatPrizes(prizes: Prizes): string {
     "🏆 <b>Manager of the Month</b>",
     ...motm,
     "",
-    "🃏 <b>Chip Master leaderboard</b> (TC = captain × 3, BB = bench, FH = whole team; wildcard doesn't count)",
+    "🃏 <b>Chip Master leaderboard</b> (TC = captain × 3, BB and FH = whole team; wildcard doesn't count)",
     ...chips,
   ].join("\n") + provisionalNote;
 }

@@ -11,15 +11,17 @@
  *    win is the highest net score (after transfer hits); when managers tie
  *    for the top score, every one of them is credited with the win here,
  *    unlike the stats page which resolves the tie in the next gameweek. A
- *    month is only awarded once it has ended on the calendar and FPL has
- *    checked every gameweek in it.
+ *    month is awarded as soon as every gameweek in it is settled — the
+ *    moment its final gameweek's last match is played, even if the
+ *    calendar month is still running.
  *
  *  - **Chip Master.** One prize for the whole season: the most points earned
- *    from chips. Triple Captain counts the tripled captain score, Bench
- *    Boost counts the bench's points, Free Hit counts the whole team's
- *    points. The wildcard earns nothing. Only managers who have played at
- *    least one counting chip appear. A chip played in a gameweek that has
- *    not finished is included with provisional points and flagged.
+ *    from chips. Triple Captain counts the tripled captain score; Bench
+ *    Boost and Free Hit both count the whole team's points for that
+ *    gameweek (all fifteen under a bench boost). The wildcard earns nothing.
+ *    Only managers who have played at least one counting chip appear. A
+ *    chip played in a gameweek that has not finished is included with
+ *    provisional points and flagged.
  *
  * The computations are pure functions of already-loaded data; `getPrizes`
  * does the loading through the same cached client every other service uses.
@@ -91,19 +93,18 @@ function netPoints(history: TeamHistory["current"], gw: number): number | null {
 }
 
 /**
- * Managers of the month for every month that has ended, earliest first.
- * A month has ended when the EAT calendar has moved past it and every
- * gameweek whose deadline fell in it is settled (its last match played —
- * see services/settled.ts). `settledGameweeks` defaults to FPL's own
- * `data_checked` flags.
+ * Managers of the month for every month whose gameweeks have all been
+ * settled, earliest first. A month is complete once every gameweek whose
+ * deadline fell in it is settled (its last match played — see
+ * services/settled.ts), which happens at the end of the month's final
+ * gameweek, not at the end of the calendar month. `settledGameweeks`
+ * defaults to FPL's own `data_checked` flags.
  */
 export function computeManagersOfTheMonth(
   managers: MonthManager[],
   events: BootstrapEvent[],
-  now: Date = new Date(),
   settledGameweeks: Set<number> = new Set(events.filter((e) => e.data_checked).map((e) => e.id))
 ): ManagerOfTheMonth[] {
-  const currentMonth = monthOf(now).key;
   const months = new Map<string, { label: string; events: BootstrapEvent[] }>();
   for (const event of events) {
     const month = monthOf(new Date(event.deadline_time));
@@ -114,7 +115,6 @@ export function computeManagersOfTheMonth(
 
   const results: ManagerOfTheMonth[] = [];
   for (const [key, { label, events: monthEvents }] of [...months.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-    if (key >= currentMonth) continue;
     if (!monthEvents.every((e) => settledGameweeks.has(e.id))) continue;
 
     const gameweeks = monthEvents.map((e) => e.id).sort((a, b) => a - b);
@@ -182,7 +182,7 @@ export interface ChipPlay {
   label: string;
   gameweek: number;
   points: number;
-  /** "Haaland 13 × 3" for triple captain, else "bench" or "team". */
+  /** "Haaland 13 × 3" for triple captain, else "team". */
   detail: string;
   provisional: boolean;
 }
@@ -219,11 +219,10 @@ export function scoreChipPlay(input: ChipPlayInput): ChipPlay {
       const name = input.playerNames.get(captain.element) ?? `#${captain.element}`;
       return { ...base, points: raw * 3, detail: `${name} ${raw} × 3` };
     }
-    case "bboost": {
-      const bench = input.picks.picks.filter((p) => p.position >= 12).reduce((sum, p) => sum + points(p.element), 0);
-      return { ...base, points: bench, detail: "bench" };
-    }
+    case "bboost":
     case "freehit": {
+      // Both chips are scored on the whole gameweek: under a bench boost the
+      // bench carries multiplier 1, so summing every pick counts all fifteen.
       const team = input.picks.picks.reduce((sum, p) => sum + points(p.element) * p.multiplier, 0);
       return { ...base, points: team, detail: "team" };
     }
@@ -263,7 +262,7 @@ export interface Prizes {
   chipMaster: ChipMasterRow[];
 }
 
-export async function getPrizes(now: Date = new Date()): Promise<Prizes> {
+export async function getPrizes(): Promise<Prizes> {
   const [bootstrap, settlement] = await Promise.all([
     cachedKind("bootstrap", "bootstrap", () => client.bootstrap()),
     getSettlement(),
@@ -273,7 +272,7 @@ export async function getPrizes(now: Date = new Date()): Promise<Prizes> {
   const settled = new Set(settlement.settledGameweeks);
   const managers = applyProvisionalHistory(snapshot);
 
-  const managersOfTheMonth = computeManagersOfTheMonth(managers, bootstrap.events, now, settled);
+  const managersOfTheMonth = computeManagersOfTheMonth(managers, bootstrap.events, settled);
 
   // Every counting chip played so far, grouped by gameweek so picks for a
   // gameweek are one batched read and live data is fetched once per gameweek.
