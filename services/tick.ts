@@ -13,6 +13,12 @@
  *   an already-checked gameweek on first deploy is never recapped by
  *   surprise. Fixtures FPL moves out of the event are no longer in the
  *   list, so a postponed match does not hold the recap back.
+ * - Manager of the month: when the current event is the last gameweek
+ *   whose deadline falls in its EAT calendar month and it has settled
+ *   (every fixture played, or FPL has checked it), the month's award is
+ *   posted right after that gameweek's recap. Unlike the recap it is not
+ *   dropped if the final-whistle tick was missed: it stays due until the
+ *   claim is taken or the next gameweek becomes current.
  * - Score check: at that same final whistle the tick stores every manager's
  *   provisional net points (live data with our own auto-subs). When FPL
  *   later checks the gameweek it compares them with FPL's final history and
@@ -22,6 +28,7 @@
  */
 
 import type { BootstrapEvent, Fixture } from "@/lib/fpl/types";
+import { monthOf } from "@/lib/time";
 
 export const REMINDER_WINDOW_MS = 30 * 60 * 1000;
 
@@ -33,11 +40,23 @@ export interface TickInput {
   currentEvent: Pick<BootstrapEvent, "id" | "finished" | "data_checked"> | undefined;
   /** Fixtures for `currentEvent`. */
   fixtures: Pick<Fixture, "id" | "finished" | "finished_provisional">[];
+  /** Every event in the season, to find the last gameweek of a month. */
+  events: Pick<BootstrapEvent, "id" | "deadline_time">[];
 }
 
 export interface TickDecision {
   reminder: { gw: number; deadline: Date; minutesLeft: number } | null;
   recap: { gw: number } | null;
+  /** The month whose final gameweek is `gw`, once that gameweek has settled. */
+  monthAward: { gw: number; month: string } | null;
+}
+
+/** True when no later event's deadline falls in the same EAT month as `gw`'s. */
+export function isLastGameweekOfMonth(events: TickInput["events"], gw: number): boolean {
+  const event = events.find((e) => e.id === gw);
+  if (!event) return false;
+  const month = monthOf(new Date(event.deadline_time)).key;
+  return !events.some((e) => e.id > gw && monthOf(new Date(e.deadline_time)).key === month);
 }
 
 export function decideTick(input: TickInput): TickDecision {
@@ -50,17 +69,22 @@ export function decideTick(input: TickInput): TickDecision {
     }
   }
 
+  const allPlayed =
+    input.fixtures.length > 0 && input.fixtures.every((f) => f.finished_provisional === true || f.finished === true);
+
   let recap: TickDecision["recap"] = null;
-  if (
-    input.currentEvent &&
-    !input.currentEvent.data_checked &&
-    input.fixtures.length > 0 &&
-    input.fixtures.every((f) => f.finished_provisional === true || f.finished === true)
-  ) {
+  if (input.currentEvent && !input.currentEvent.data_checked && allPlayed) {
     recap = { gw: input.currentEvent.id };
   }
 
-  return { reminder, recap };
+  let monthAward: TickDecision["monthAward"] = null;
+  const current = input.currentEvent;
+  const currentDeadline = current && input.events.find((e) => e.id === current.id)?.deadline_time;
+  if (current && currentDeadline && (current.data_checked || allPlayed) && isLastGameweekOfMonth(input.events, current.id)) {
+    monthAward = { gw: current.id, month: monthOf(new Date(currentDeadline)).key };
+  }
+
+  return { reminder, recap, monthAward };
 }
 
 // --- Score check ---

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { computeChipMaster, computeManagersOfTheMonth, monthOf, scoreChipPlay, type ChipPlayInput } from "@/services/prizes";
-import { formatPrizes } from "@/services/bot-replies";
+import { computeChipMaster, computeManagersOfTheMonth, scoreChipPlay, type ChipPlayInput } from "@/services/prizes";
+import { monthOf } from "@/lib/time";
+import { formatManagerOfTheMonth, formatPrizes } from "@/services/bot-replies";
 import type { BootstrapEvent, LiveGameweekData, TeamDetails } from "@/lib/fpl/types";
 import liveGw2 from "./fixtures/live-gw2.json";
 import picksGw2Bboost from "./fixtures/picks-gw2-bboost.json";
@@ -201,5 +202,24 @@ describe("formatPrizes", () => {
     const text = formatPrizes({ currentGameweek: 1, managersOfTheMonth: [], chipMaster: [] });
     expect(text).toContain("No month has finished yet.");
     expect(text).toContain("No counting chips played yet.");
+  });
+});
+
+describe("formatManagerOfTheMonth", () => {
+  const amy = { entry: 1, player_name: "Amy", entry_name: "A", wins: 2, points: 120, wonGameweeks: [1, 2] };
+  const ben = { entry: 2, player_name: "Ben", entry_name: "B", wins: 0, points: 100, wonGameweeks: [] };
+  const month = { key: "2026-08", label: "August 2026", gameweeks: [1, 2], standings: [amy, ben], winners: [amy] };
+
+  it("announces the winner with their wins and the month standings", () => {
+    const text = formatManagerOfTheMonth(month);
+    expect(text).toContain("🏆 <b>Manager of the Month — August 2026</b> (GW1–2)");
+    expect(text).toContain("<b>Amy</b> takes the prize with 2 wins (GW1, GW2) and 120 pts.");
+    expect(text).toContain("1. <b>Amy</b> — 2W, 120 pts\n2. Ben — 0W, 100 pts");
+  });
+
+  it("calls a dead heat shared", () => {
+    const tied = { ...ben, wins: 2, points: 120, wonGameweeks: [1, 2] };
+    const text = formatManagerOfTheMonth({ ...month, standings: [amy, tied], winners: [amy, tied] });
+    expect(text).toContain("<b>Amy</b> & <b>Ben</b> share the prize with 2 wins");
   });
 });

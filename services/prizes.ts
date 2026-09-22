@@ -31,7 +31,7 @@ import * as client from "@/lib/fpl/client";
 import { cachedKind } from "@/lib/fpl/cache";
 import { chipLabel, type ChipName } from "@/lib/chips";
 import type { BootstrapEvent, LiveGameweekData, TeamDetails, TeamHistory } from "@/lib/fpl/types";
-import { EAT_TIME_ZONE } from "@/lib/time";
+import { monthOf } from "@/lib/time";
 import { buildLivePointsMap, resolveProvisionalPicks } from "@/services/fpl-live";
 import { fetchPicks, getLeagueSnapshot } from "@/services/league";
 import { applyProvisionalHistory, getSettlement } from "@/services/settled";
@@ -68,22 +68,6 @@ export interface ManagerOfTheMonth {
   standings: MonthStanding[];
   /** Everyone on top after both criteria; more than one only on a dead heat. */
   winners: MonthStanding[];
-}
-
-interface MonthKey {
-  key: string;
-  label: string;
-}
-
-/** The EAT calendar month a moment falls in. */
-export function monthOf(date: Date): MonthKey {
-  const formatter = new Intl.DateTimeFormat("en-US", { timeZone: EAT_TIME_ZONE, year: "numeric", month: "long" });
-  const parts: Record<string, string> = {};
-  for (const part of formatter.formatToParts(date)) {
-    if (part.type !== "literal") parts[part.type] = part.value;
-  }
-  const monthNumber = new Date(`${parts.month} 1, 2000`).getMonth() + 1;
-  return { key: `${parts.year}-${String(monthNumber).padStart(2, "0")}`, label: `${parts.month} ${parts.year}` };
 }
 
 function netPoints(history: TeamHistory["current"], gw: number): number | null {

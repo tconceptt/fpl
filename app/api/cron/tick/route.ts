@@ -1,8 +1,9 @@
 /**
  * The 5-minute tick (Phase 5.5), called by .github/workflows/tick.yml with
- * `Authorization: Bearer $CRON_SECRET`. Two idempotent checks — the
- * deadline reminder and the final-whistle recap — each guarded by a Redis
- * `SET NX` claim so overlapping or repeated ticks never double-post.
+ * `Authorization: Bearer $CRON_SECRET`. Idempotent checks — the deadline
+ * reminder, the final-whistle recap and the manager of the month that
+ * follows a month's last recap — each guarded by a Redis `SET NX` claim so
+ * overlapping or repeated ticks never double-post.
  * Everything it reads is the same cached data the pages use. An FPL outage
  * answers 200 with `ok: false`, never 502, so external schedulers don't
  * count it as a failure and switch the job off.
@@ -15,7 +16,8 @@ import { claimOnce, deleteState, getState, releaseClaim, setState } from "@/lib/
 import { escapeHtml, sendMessage, telegramConfigured } from "@/lib/telegram";
 import { getLeagueSnapshot } from "@/services/league";
 import { withUpstreamCounter, logTelemetry } from "@/lib/fpl/telemetry";
-import { formatDeadlineReminder } from "@/services/bot-replies";
+import { formatDeadlineReminder, formatManagerOfTheMonth } from "@/services/bot-replies";
+import { getPrizes } from "@/services/prizes";
 import { getRecap, recapToTelegramHtml } from "@/services/recap";
 import { decideTick, diffScores, formatScoreChanges, type StoredScores } from "@/services/tick";
 import { findCurrentEvent, fixturesAllPlayed } from "@/services/settled";
@@ -25,6 +27,7 @@ export const dynamic = "force-dynamic";
 
 const REMINDER_CLAIM_TTL = 7 * 24 * 60 * 60;
 const RECAP_CLAIM_TTL = 30 * 24 * 60 * 60;
+const MONTH_CLAIM_TTL = 90 * 24 * 60 * 60;
 const PROVISIONAL_TTL = 30 * 24 * 60 * 60;
 
 /**
@@ -112,7 +115,7 @@ export async function GET(request: Request) {
         : [];
 
       const now = new Date();
-      const decision = decideTick({ now, nextEvent, currentEvent, fixtures });
+      const decision = decideTick({ now, nextEvent, currentEvent, fixtures, events: bootstrap.events });
 
       let reminder: Outcome = "not-due";
       if (decision.reminder && nextEvent) {
@@ -149,6 +152,31 @@ export async function GET(request: Request) {
         }
       }
 
+      // After the recap, so the month's award lands under its final gameweek.
+      let monthAward: Outcome = "not-due";
+      if (decision.monthAward) {
+        const key = `month:${decision.monthAward.month}`;
+        if (await claimOnce(key, MONTH_CLAIM_TTL)) {
+          try {
+            const month = (await getPrizes()).managersOfTheMonth.find((m) => m.key === decision.monthAward?.month);
+            if (month) {
+              await sendMessage(formatManagerOfTheMonth(month));
+              monthAward = "sent";
+            } else {
+              // The gameweek settled here but `getPrizes` (same cached data)
+              // disagreed — release so the next tick looks again.
+              await releaseClaim(key);
+            }
+          } catch (error) {
+            console.error("Manager of the month failed:", error);
+            await releaseClaim(key);
+            monthAward = "failed";
+          }
+        } else {
+          monthAward = "already-sent";
+        }
+      }
+
       let scoreCheck: Outcome = "not-due";
       try {
         scoreCheck = await checkScores(bootstrap.events, fixtures);
@@ -164,6 +192,7 @@ export async function GET(request: Request) {
         currentGameweek: currentEvent?.id ?? null,
         reminder,
         recap,
+        monthAward,
         scoreCheck,
       });
     } catch (error) {

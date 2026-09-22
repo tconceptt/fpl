@@ -9,7 +9,7 @@ import { escapeHtml } from "@/lib/telegram";
 import { formatEatDate, formatRemaining } from "@/lib/time";
 import type { H2HPage } from "@/services/h2h";
 import type { LeagueSnapshot, ManagerSnapshot } from "@/services/league";
-import type { Prizes } from "@/services/prizes";
+import type { ManagerOfTheMonth, Prizes } from "@/services/prizes";
 import type { ManagerTransfers } from "@/services/transfers";
 
 const CHIP_ABBR: Record<string, string> = { wildcard: "WC", freehit: "FH", bboost: "BB", "3xc": "TC" };
@@ -124,6 +124,29 @@ export function formatTransfers(groups: ManagerTransfers[], gw: number): string 
     return `<b>${e(g.managerName)}</b>${chip}${hit}: ${moves}`;
   });
   return `<b>GW${gw} transfers</b>\n${lines.join("\n")}`;
+}
+
+/** The month's award as its own announcement, with the full standings. */
+export function formatManagerOfTheMonth(month: ManagerOfTheMonth): string {
+  const gws = `GW${month.gameweeks[0]}–${month.gameweeks[month.gameweeks.length - 1]}`;
+  const winnerIds = new Set(month.winners.map((w) => w.entry));
+  const names = month.winners.map((w) => `<b>${e(w.player_name)}</b>`).join(" & ");
+  const top = month.winners[0];
+  const wins = `${top.wins} win${top.wins === 1 ? "" : "s"}`;
+  const headline = month.winners.length > 1 ? `${names} share the prize` : `${names} takes the prize`;
+  const won = top.wonGameweeks.length > 0 ? ` (GW${top.wonGameweeks.join(", GW")})` : "";
+
+  const standings = month.standings.map((s, i) => {
+    const name = winnerIds.has(s.entry) ? `<b>${e(s.player_name)}</b>` : e(s.player_name);
+    return `${i + 1}. ${name} — ${s.wins}W, ${s.points} pts`;
+  });
+
+  return [
+    `🏆 <b>Manager of the Month — ${e(month.label)}</b> (${gws})`,
+    `${headline} with ${wins}${won} and ${top.points} pts.`,
+    "",
+    ...standings,
+  ].join("\n");
 }
 
 export function formatPrizes(prizes: Prizes): string {

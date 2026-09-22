@@ -15,6 +15,20 @@ function parts(date: Date, options: Intl.DateTimeFormatOptions): Record<string, 
   return out;
 }
 
+export interface MonthKey {
+  /** "2026-08" — sorts chronologically. */
+  key: string;
+  /** "August 2026" */
+  label: string;
+}
+
+/** The EAT calendar month a moment falls in. */
+export function monthOf(date: Date): MonthKey {
+  const p = parts(date, { year: "numeric", month: "long" });
+  const monthNumber = new Date(`${p.month} 1, 2000`).getMonth() + 1;
+  return { key: `${p.year}-${String(monthNumber).padStart(2, "0")}`, label: `${p.month} ${p.year}` };
+}
+
 /** "Fri 8:30 PM" */
 export function formatEat(date: Date): string {
   const p = parts(date, { weekday: "short", hour: "numeric", minute: "2-digit" });
