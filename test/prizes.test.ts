@@ -210,11 +210,20 @@ describe("formatManagerOfTheMonth", () => {
   const ben = { entry: 2, player_name: "Ben", entry_name: "B", wins: 0, points: 100, wonGameweeks: [] };
   const month = { key: "2026-08", label: "August 2026", gameweeks: [1, 2], standings: [amy, ben], winners: [amy] };
 
-  it("announces the winner with their wins and the month standings", () => {
+  it("announces the winner and lists only managers who won a gameweek", () => {
     const text = formatManagerOfTheMonth(month);
     expect(text).toContain("🏆 <b>Manager of the Month — August 2026</b> (GW1–2)");
     expect(text).toContain("<b>Amy</b> takes the prize with 2 wins (GW1, GW2) and 120 pts.");
-    expect(text).toContain("1. <b>Amy</b> — 2W, 120 pts\n2. Ben — 0W, 100 pts");
+    expect(text).toContain("1. <b>Amy</b> — 2W, 120 pts");
+    expect(text).not.toContain("Ben");
+  });
+
+  it("lists every gameweek winner in standings order", () => {
+    const cy = { entry: 3, player_name: "Cy", entry_name: "C", wins: 1, points: 90, wonGameweeks: [2] };
+    const amyOne = { ...amy, wins: 1, wonGameweeks: [1] };
+    const text = formatManagerOfTheMonth({ ...month, standings: [amyOne, ben, cy], winners: [amyOne] });
+    expect(text).toContain("1. <b>Amy</b> — 1W, 120 pts\n2. Cy — 1W, 90 pts");
+    expect(text).not.toContain("Ben");
   });
 
   it("calls a dead heat shared", () => {

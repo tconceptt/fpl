@@ -126,7 +126,7 @@ export function formatTransfers(groups: ManagerTransfers[], gw: number): string 
   return `<b>GW${gw} transfers</b>\n${lines.join("\n")}`;
 }
 
-/** The month's award as its own announcement, with the full standings. */
+/** The month's award as its own announcement, with everyone who won a gameweek. */
 export function formatManagerOfTheMonth(month: ManagerOfTheMonth): string {
   const gws = `GW${month.gameweeks[0]}–${month.gameweeks[month.gameweeks.length - 1]}`;
   const winnerIds = new Set(month.winners.map((w) => w.entry));
@@ -136,10 +136,12 @@ export function formatManagerOfTheMonth(month: ManagerOfTheMonth): string {
   const headline = month.winners.length > 1 ? `${names} share the prize` : `${names} takes the prize`;
   const won = top.wonGameweeks.length > 0 ? ` (GW${top.wonGameweeks.join(", GW")})` : "";
 
-  const standings = month.standings.map((s, i) => {
-    const name = winnerIds.has(s.entry) ? `<b>${e(s.player_name)}</b>` : e(s.player_name);
-    return `${i + 1}. ${name} — ${s.wins}W, ${s.points} pts`;
-  });
+  const standings = month.standings
+    .filter((s) => s.wins > 0)
+    .map((s, i) => {
+      const name = winnerIds.has(s.entry) ? `<b>${e(s.player_name)}</b>` : e(s.player_name);
+      return `${i + 1}. ${name} — ${s.wins}W, ${s.points} pts`;
+    });
 
   return [
     `🏆 <b>Manager of the Month — ${e(month.label)}</b> (${gws})`,
