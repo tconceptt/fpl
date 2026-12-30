@@ -336,6 +336,7 @@ export function buildRaceFacts(input: RaceInput) {
     currentGameweek,
     currentGameweekStillInPlay: inPlay,
     midseasonPrize: midseasonPrizeFacts(managers, settledGameweeks, currentGameweek),
+    howPredictedGapsAreMade: "A guess, not a score: points so far, plus each player still to play scoring this manager's usual average per player.",
     gameweeksLeftAfterThisOne: input.lastGameweek - currentGameweek,
     managers: byRank.map((m) => {
       const rows = settledRows(m.history, settledGameweeks).map(net);
@@ -345,7 +346,8 @@ export function buildRaceFacts(input: RaceInput) {
         manager: m.player_name,
         seasonPoints: m.total_points,
         behindLeaderRightNow: leaderTotal - m.total_points,
-        roughGapOnceThisGameweekEnds: Math.round(projectedBest - projected(m)),
+        // Named so the model can't mistake it for a score.
+        predictedGapOnceThisGameweekEnds: inPlay ? Math.round(projectedBest - projected(m)) : null,
         currentGameweekPoints: m.net_points,
         playersStillToPlayThisGameweek: m.players_to_start,
         averageLast5Gameweeks: average(rows.slice(-FORM_GAMEWEEKS)),

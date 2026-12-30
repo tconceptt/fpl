@@ -162,7 +162,7 @@ describe("buildRaceFacts", () => {
 
   it("allows for players still to play when it estimates the gap", () => {
     // Ben's eleven are worth his average of 55, which takes him past Amy.
-    expect(facts.managers.map((m) => [m.manager, m.behindLeaderRightNow, m.roughGapOnceThisGameweekEnds])).toEqual([["Amy", 0, 35], ["Ben", 20, 0]]);
+    expect(facts.managers.map((m) => [m.manager, m.behindLeaderRightNow, m.predictedGapOnceThisGameweekEnds])).toEqual([["Amy", 0, 35], ["Ben", 20, 0]]);
   });
 
   it("counts only the chips that can still be played in time, one a gameweek", () => {
