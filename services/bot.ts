@@ -12,11 +12,12 @@ import { cachedKind } from "@/lib/fpl/cache";
 import { escapeHtml } from "@/lib/telegram";
 import { chipWindowsFromBootstrap } from "@/lib/chips";
 import { getH2HPage } from "@/services/h2h";
-import { getLeagueSnapshot } from "@/services/league";
+import { getLeagueSnapshot, type ManagerSnapshot } from "@/services/league";
 import { getPrizes } from "@/services/prizes";
 import { aiConfigured } from "@/lib/ai";
 import { takeAllowance } from "@/lib/ai-usage";
-import { answerQuestion } from "@/services/ai-ask";
+import { answerQuestion, managersCalled } from "@/services/ai-ask";
+import { MAX_NAME_GUESSES } from "@/services/names";
 import { findManagers, loadPreviewFacts, loadSeasonFacts } from "@/services/ai-facts";
 import { recapStory, savedPreview, writePreview, writeRoast } from "@/services/ai-writer";
 import { getStatsData } from "@/app/stats/getStatData";
@@ -24,7 +25,6 @@ import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap
 import { getSettlement } from "@/services/settled";
 import { getTransferFeed, groupTransfersByManager } from "@/services/transfers";
 import {
-  AI_MARK,
   formatChips,
   formatDeadline,
   formatGwSummary,
@@ -44,6 +44,8 @@ export type BotCommand = (typeof BOT_COMMANDS)[number];
 export interface ParsedCommand {
   command: BotCommand;
   arg: string | null;
+  /** An `ask` that came as a reply or mention, not a command: answered as chat. */
+  chat?: boolean;
 }
 
 /** "/recap@QitawrariBot 3" -> { command: "recap", arg: "3" }; null for anything that isn't a known command. */
@@ -66,10 +68,8 @@ export interface IncomingMessage {
 
 /**
  * What a message asks of the bot, or null when it isn't addressed to it.
- * Besides commands, two things count as `/ask`: mentioning the bot, and
- * replying to one of its messages. Any reply continues an AI answer; a reply
- * to one of the bot's other posts counts only if it asks something, so
- * banter under a recap doesn't set the bot off.
+ * Besides commands, two things count: mentioning the bot, and replying to
+ * any of its messages in words. Both are answered as chat.
  */
 export function parseMessage(message: IncomingMessage, bot: { id: number | null; username: string | null }): ParsedCommand | null {
   const text = message.text?.trim();
@@ -78,12 +78,12 @@ export function parseMessage(message: IncomingMessage, bot: { id: number | null;
 
   if (bot.username) {
     const mention = new RegExp(`@${bot.username}(?!\\w)`, "gi");
-    if (mention.test(text)) return { command: "ask", arg: text.replace(mention, " ").replace(/\s+/g, " ").trim() || null };
+    if (mention.test(text)) return { command: "ask", arg: text.replace(mention, " ").replace(/\s+/g, " ").trim() || null, chat: true };
   }
 
   const parent = message.reply_to_message;
   if (parent?.text && bot.id !== null && parent.from?.id === bot.id && /\p{L}/u.test(text)) {
-    if (parent.text.startsWith(AI_MARK) || /[?፧]/.test(text)) return { command: "ask", arg: text };
+    return { command: "ask", arg: text, chat: true };
   }
   return null;
 }
@@ -115,34 +115,48 @@ const AI_TIMEOUT_MS = 40_000;
 const AI_OFF = "The AI commands aren't switched on yet.";
 const AI_FAILED = "My brain froze on that one. Try again in a minute.";
 
+function fullName(m: ManagerSnapshot): string {
+  return `${m.player_name} (${m.entry_name})`;
+}
+
 /** `/roast [name]`: the named manager, "me", or whoever had the lowest score in the latest settled gameweek. */
 async function roast(arg: string | null, ctx: CommandContext): Promise<string> {
   if (!aiConfigured()) return AI_OFF;
   const snapshot = await getLeagueSnapshot();
-  let entry: number;
+  let chosen: ManagerSnapshot[];
+  let note: string | null = null;
 
   if (arg) {
     const aboutSelf = arg.toLowerCase() === "me";
     const query = aboutSelf ? ctx.userName ?? "" : arg.replace(/^@/, "");
     let hits = findManagers(query, snapshot.managers);
+    let guessed = false;
     if (aboutSelf && hits.length === 0) hits = findManagers(query.split(" ")[0], snapshot.managers);
-    if (hits.length === 0) {
-      return aboutSelf
-        ? "I can't tell which manager you are. Try /roast followed by your FPL name."
-        : `No manager called "${escapeHtml(arg.slice(0, 50))}" in the league. See /table for names.`;
-    }
-    if (hits.length > 1) return `Which one? ${hits.map((m) => escapeHtml(m.player_name)).join(", ")}`;
-    entry = hits[0].entry;
+    if (!aboutSelf) ({ hits, guessed } = managersCalled(query, snapshot.managers));
+    if (aboutSelf && hits.length === 0) return "I can't tell which manager you are. Try /roast followed by your FPL name.";
+    if (hits.length > MAX_NAME_GUESSES) return `That fits ${hits.length} people. Which one? ${hits.map((m) => escapeHtml(m.player_name)).join(", ")}`;
+
+    const typed = query.slice(0, 50);
+    if (hits.length === 0) return `No manager called "${escapeHtml(typed)}" in the league. See /table for names.`;
+
+    const refused = await takeAllowance(ctx.userId);
+    if (refused) return refused;
+    if (hits.length > 1) note = `"${typed}" could be ${hits.map(fullName).join(" or ")}, so here is one for each.`;
+    else if (guessed) note = `Taking "${typed}" as ${fullName(hits[0])}.`;
+    chosen = hits;
   } else {
     const input = await getRecapInput(await defaultRecapGameweek());
     if (input.managers.length === 0) return "Nobody has a score to roast yet.";
-    entry = [...input.managers].sort((a, b) => a.netPoints - b.netPoints || b.rank - a.rank)[0].entry;
+    const { entry } = [...input.managers].sort((a, b) => a.netPoints - b.netPoints || b.rank - a.rank)[0];
+    const refused = await takeAllowance(ctx.userId);
+    if (refused) return refused;
+    chosen = snapshot.managers.filter((m) => m.entry === entry);
   }
 
-  const refused = await takeAllowance(ctx.userId);
-  if (refused) return refused;
-  const text = await writeRoast(await loadSeasonFacts(snapshot, entry), AI_TIMEOUT_MS);
-  return text ? formatAiReply(text) : AI_FAILED;
+  const texts = await Promise.all(chosen.map(async (m) => writeRoast(await loadSeasonFacts(snapshot, m.entry), AI_TIMEOUT_MS)));
+  if (texts.every((t) => t === null)) return AI_FAILED;
+  const roasts = texts.map((t, i) => t ?? `Nothing came to mind for ${chosen[i].player_name}. Try again in a minute.`);
+  return formatAiReply([...(note ? [note] : []), ...roasts].join("\n\n"));
 }
 
 /** `/preview` always answers with the fixtures; the written part joins them when AI is available. */
@@ -161,14 +175,15 @@ async function preview(ctx: CommandContext): Promise<string> {
   return formatPreview(facts, story);
 }
 
-async function ask(question: string | null, ctx: CommandContext): Promise<string> {
+async function ask(question: string | null, ctx: CommandContext, chat: boolean): Promise<string> {
   if (!aiConfigured()) return AI_OFF;
   if (!question) return "Ask me anything about the league, e.g. /ask who has taken the most hits?";
   if (question.length > MAX_QUESTION) return `That's a long one. Keep it under ${MAX_QUESTION} characters.`;
   const refused = await takeAllowance(ctx.userId);
   if (refused) return refused;
-  const answer = await answerQuestion({ question, previousAnswer: ctx.repliedTo }, AI_TIMEOUT_MS);
-  return answer ? formatAiReply(answer) : AI_FAILED;
+  const answer = await answerQuestion({ question, previousAnswer: ctx.repliedTo, chat }, AI_TIMEOUT_MS);
+  if (!answer) return AI_FAILED;
+  return chat ? escapeHtml(answer) : formatAiReply(answer);
 }
 
 /**
@@ -241,7 +256,7 @@ export async function handleBotCommand(parsed: ParsedCommand, ctx: CommandContex
       return formatDeadline(next);
     }
     case "ask":
-      return ask(parsed.arg, ctx);
+      return ask(parsed.arg, ctx, parsed.chat ?? false);
     case "roast":
       return roast(parsed.arg, ctx);
     case "preview":

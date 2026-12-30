@@ -14,11 +14,13 @@ export const DAILY_LIMIT_GROUP = 60;
 const DEFAULT_MONTHLY_BUDGET_USD = 3;
 /** Kept back from commands so a chatty month can't cost the group its recaps. */
 const RECAP_RESERVE_USD = 0.5;
+/** Chat replies use the wittier, dearer model until this share of the month's budget is spent, then the cheap one. */
+const CHAT_MODEL_SHARE = 0.5;
 
 const DAY_TTL = 2 * 24 * 60 * 60;
 const MONTH_TTL = 40 * 24 * 60 * 60;
 
-export type AiPurpose = "command" | "recap";
+export type AiPurpose = "command" | "recap" | "chat-model";
 
 function monthlyBudgetUsd(): number {
   const parsed = Number.parseFloat(process.env.AI_MONTHLY_BUDGET_USD ?? "");
@@ -36,7 +38,8 @@ export async function recordSpend(model: string, usage: TokenUsage, now: Date = 
 /** Whether this month's spending still leaves room for `purpose`. */
 export async function withinBudget(purpose: AiPurpose, now: Date = new Date()): Promise<boolean> {
   const spentUsd = Number((await getState<number>(spendKey(now))) ?? 0) / 1_000_000;
-  const limit = purpose === "recap" ? monthlyBudgetUsd() : monthlyBudgetUsd() - RECAP_RESERVE_USD;
+  const budget = monthlyBudgetUsd();
+  const limit = { recap: budget, command: budget - RECAP_RESERVE_USD, "chat-model": budget * CHAT_MODEL_SHARE }[purpose];
   return spentUsd < limit;
 }
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { costMicroUsd, resetAnthropic, WRITER_MODEL, ASK_MODEL } from "@/lib/ai";
+import { costMicroUsd, resetAnthropic, WRITER_MODEL, ASK_MODEL, CHAT_MODEL } from "@/lib/ai";
 import { DAILY_LIMIT_PER_PERSON, recordSpend, takeAllowance, withinBudget } from "@/lib/ai-usage";
 import { getState, resetMemoryClaims } from "@/lib/bot-state";
 import { missingResults, plainText, recapStory, storyKey, unknownNumbers } from "@/services/ai-writer";
@@ -135,6 +135,7 @@ describe("limits", () => {
   it("prices each model, and unknown ones as Opus", () => {
     const usage = { input_tokens: 1000, output_tokens: 1000 };
     expect(costMicroUsd(WRITER_MODEL, usage)).toBe(24_000);
+    expect(costMicroUsd(CHAT_MODEL, usage)).toBe(12_000);
     expect(costMicroUsd(ASK_MODEL, usage)).toBe(600);
     expect(costMicroUsd("something-else", usage)).toBe(24_000);
   });
@@ -145,6 +146,15 @@ describe("limits", () => {
     expect(await takeAllowance(2, now)).toBeNull();
     // 21:00 UTC is midnight in Addis Ababa.
     expect(await takeAllowance(1, new Date("2026-12-30T21:00:00Z"))).toBeNull();
+  });
+
+  it("moves chat to the cheap model halfway through the month's budget", async () => {
+    process.env.AI_MONTHLY_BUDGET_USD = "2";
+    await recordSpend(WRITER_MODEL, { input_tokens: 0, output_tokens: 49_000 }, now); // $0.98
+    expect(await withinBudget("chat-model", now)).toBe(true);
+    await recordSpend(WRITER_MODEL, { input_tokens: 0, output_tokens: 1_000 }, now); // $1.00
+    expect(await withinBudget("chat-model", now)).toBe(false);
+    expect(await withinBudget("command", now)).toBe(true);
   });
 
   it("stops commands before recaps as the month's budget runs out", async () => {

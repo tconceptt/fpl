@@ -18,7 +18,8 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 | `/prizes` | Manager of the month for every finished month, and the chip master leaderboard with each chip's points |
 | `/deadline` | The next deadline in EAT, with time remaining |
 | `/preview` | The coming gameweek: a short written preview, the H2H fixtures, form, and unused chips that expire at the deadline |
-| `/ask [question]` | An answer to any question about the league. Mentioning the bot, or replying to one of its answers, does the same |
+| `/ask [question]` | An answer to any question about the league. |
+| A reply to any of the bot's messages, or a mention of it | A short reply in the group's own tone, with no command needed |
 | `/roast [name]` | A roast of that manager (`me` works too); with no name, whoever scored lowest in the latest finished gameweek |
 | `/help` | This list |
 
@@ -28,9 +29,12 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 
 - **Numbers come from code.** `services/ai-facts.ts` works out every figure first. `services/ai-writer.ts` rejects text containing a number that isn't in those facts, asks once for a rewrite, and otherwise leaves the text out. `/ask` calls read-only tools over the same services as the commands (`services/ai-ask.ts`), but its answers are not checked this way.
 - **One recap or the other.** The match report replaces the usual list of results, to keep the message short. Code checks that it names the week's winners and Qitawrari with their points. It gets up to about 40 seconds of the tick; if it fails, the usual recap is sent. A gameweek still in play always gets the usual recap, and so does the card on the gameweek page. It is saved as `story:{gw}`, so `/recap` shows the same text, and deleted when FPL's final scores differ.
+- **Unclear names.** A name that fits two or three managers gets an answer for each. One that fits nobody exactly (a misspelling, or an Amharic name in English letters) is matched to the closest manager, and the reply says who it assumed. Closeness is worked out in code, by comparing how the names sound (`services/names.ts`), never by the model. A name that isn't close to anyone gets "no such manager". For `/roast`, more than three matches gets a "which one?".
+- **Replies without a command.** Any reply in words to one of the bot's messages, and any mention, is answered as chat: one or two short sentences, using the same tools and facts as `/ask` (`CHAT_STYLE` in `services/ai-ask.ts`). Emoji on their own are ignored. These count towards the limits below.
+- **Captains.** `services/captains.ts` lists every manager's captain for every settled gameweek. The finished list is saved for six hours, so only the first question after that is slow.
 - **Tone.** Plain reporting, with a joke only when the facts are funny by themselves. The rules are in `VOICE` and `TASKS` in `services/ai-writer.ts`, and in the system prompt in `services/ai-ask.ts`.
 - **Chances.** For questions like "who can catch the leader", `/ask` uses `buildRaceFacts`: the gap now, a rough gap once the current gameweek ends, form, and the chips each manager can still play in time.
-- **Models.** Claude Opus 5.6 writes, Claude Haiku 5.5 answers questions (`lib/ai.ts`).
+- **Models.** Claude Opus 5.6 writes, Claude Haiku 5.5 answers `/ask` (`lib/ai.ts`). Replies without a command use Claude Sonnet 5.6, which is wittier but costs about 2 cents each, until half the month's budget is spent; after that they use Haiku too.
 - **Limits.** 10 AI requests per person and 60 for the group per day, and a monthly spending limit of $3 (`AI_MONTHLY_BUDGET_USD` changes it). The last $0.50 is kept for recaps. See `lib/ai-usage.ts`. The limit is the bot's own estimate, checked before each request, so set a spend limit in the Claude Console too.
 - **Privacy.** Only text addressed to the bot is sent to Anthropic: the question, and the bot's own message if it is a reply to one. Other people's messages, Telegram names and ids are not. League data (names, team names, scores) is.
 

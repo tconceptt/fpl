@@ -73,8 +73,9 @@ export function findManagers<T extends { player_name: string; entry_name: string
   const rules: Array<(name: string) => boolean> = [
     (name) => name === q,
     (name) => ` ${name} `.includes(` ${q} `),
-    (name) => ` ${name}`.includes(` ${q}`),
-    (name) => name.includes(q),
+    // A single letter, or two inside a word, is a coincidence and not a name.
+    (name) => q.length >= 2 && ` ${name}`.includes(` ${q}`),
+    (name) => q.length >= 3 && name.includes(q),
   ];
   for (const rule of rules) {
     const hits = managers.filter((m) => rule(normalise(m.player_name)) || rule(normalise(m.entry_name)));

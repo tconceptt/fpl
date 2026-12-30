@@ -35,17 +35,18 @@ describe("parseMessage", () => {
     expect(parseMessage({ text: "/roast@shapata_bot Abel" }, bot)).toEqual({ command: "roast", arg: "Abel" });
   });
 
-  it("treats a mention as a question, but not another bot's longer name", () => {
-    expect(parseMessage({ text: "@Shapata_Bot who is top?" }, bot)).toEqual({ command: "ask", arg: "who is top?" });
+  it("treats a mention as chat, but not another bot's longer name", () => {
+    expect(parseMessage({ text: "@Shapata_Bot who is top?" }, bot)).toEqual({ command: "ask", arg: "who is top?", chat: true });
     expect(parseMessage({ text: "hey @shapata_bot2 hi" }, bot)).toBeNull();
     expect(parseMessage({ text: "@shapata_bot hi" }, { id: 99, username: null })).toBeNull();
   });
 
-  it("follows up on AI answers, and on its other posts only when asked something", () => {
-    expect(parseMessage({ text: "and Ben", reply_to_message: fromBot("🤖 Amy is top") }, bot)).toEqual({ command: "ask", arg: "and Ben" });
+  it("answers any reply in words to its own posts as chat, but not emoji", () => {
+    expect(parseMessage({ text: "and Ben", reply_to_message: fromBot("🤖 Amy is top") }, bot)).toEqual({ command: "ask", arg: "and Ben", chat: true });
     expect(parseMessage({ text: "😂😂", reply_to_message: fromBot("🤖 Amy is top") }, bot)).toBeNull();
-    expect(parseMessage({ text: "haha poor Ben", reply_to_message: fromBot("Gameweek 3 recap") }, bot)).toBeNull();
-    expect(parseMessage({ text: "how did Ben do?", reply_to_message: fromBot("Gameweek 3 recap") }, bot)).toEqual({ command: "ask", arg: "how did Ben do?" });
+    expect(parseMessage({ text: "haha poor Ben", reply_to_message: fromBot("Gameweek 3 recap") }, bot)).toEqual({ command: "ask", arg: "haha poor Ben", chat: true });
+    expect(parseMessage({ text: "👏 5-0!", reply_to_message: fromBot("Gameweek 3 recap") }, bot)).toBeNull();
+    expect(parseMessage({ text: "/ask and Ben?", reply_to_message: fromBot("Gameweek 3 recap") }, bot)).toEqual({ command: "ask", arg: "and Ben?" });
   });
 
   it("ignores ordinary chat, replies between people, and other bots", () => {
