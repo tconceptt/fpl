@@ -10,8 +10,16 @@ export interface SeasonRecord {
   note?: string;
 }
 
+export interface MidseasonPrize {
+  /** The prize goes to whoever leads the league table once this gameweek ends. */
+  gameweek: number;
+  amountBirr: number;
+}
+
 export interface LeagueConfig {
   appTitle: string;
+  /** This season's mid-season prize, or null in a season without one. */
+  midseasonPrize: MidseasonPrize | null;
   records: SeasonRecord[];
   /** The dashboard's "Reigning Champion" / "Reigning Qitawrari" cards. */
   reigning: {
@@ -29,6 +37,7 @@ export interface LeagueConfig {
 
 export const leagueConfig: LeagueConfig = {
   appTitle: "FPL Companion for the Qitawrari League",
+  midseasonPrize: { gameweek: 19, amountBirr: 10_000 },
   records: [
     {
       season: "2022/23",

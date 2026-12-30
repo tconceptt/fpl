@@ -20,6 +20,7 @@ import { escapeHtml } from "@/lib/telegram";
 import { buildLivePointsMap, resolveProvisionalPicks, type LivePointsMap } from "@/services/fpl-live";
 import { buildH2HMatchups, type H2HMatchup } from "@/services/h2h";
 import { fetchPicks, getLeagueSnapshot, type LeagueSnapshot } from "@/services/league";
+import { midseasonAnnouncement } from "@/services/midseason";
 import { getSettlement } from "@/services/settled";
 import { getTransferFeed, groupTransfersByManager, type ManagerTransfers } from "@/services/transfers";
 import type { BootstrapPlayer, Fixture, LiveGameweekData, TeamDetails, TeamPick } from "@/lib/fpl/types";
@@ -62,6 +63,8 @@ export interface Recap {
   gw: number;
   leagueName: string;
   provisional: boolean;
+  /** The mid-season prize announcement, in that one gameweek's recap. Also the first of `sections`. */
+  prize: RecapSection | null;
   sections: RecapSection[];
 }
 
@@ -153,9 +156,15 @@ function topThree(managers: RecapManager[]): RecapSection {
 export function buildRecap(input: RecapInput): Recap {
   const sections: RecapSection[] = [];
   if (input.managers.length === 0) {
-    return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, sections: [{ title: "The week", lines: ["No scores yet"] }] };
+    return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, prize: null, sections: [{ title: "The week", lines: ["No scores yet"] }] };
   }
 
+  // Never while matches are on: the leader can still change.
+  const announcement = input.provisional
+    ? null
+    : midseasonAnnouncement(input.gw, input.managers.map((m) => ({ name: m.playerName, total: m.totalPoints })));
+  const prize = announcement ? { title: "Mid-season prize", lines: [announcement] } : null;
+  if (prize) sections.push(prize);
   sections.push(winnerAndStruggler(input.managers));
   sections.push(chipsPlayed(input.managers));
   const thrashing = biggestThrashing(input.matchups);
@@ -163,16 +172,15 @@ export function buildRecap(input: RecapInput): Recap {
   sections.push(benchWaste(input.managers));
   sections.push(topThree(input.managers));
 
-  return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, sections };
+  return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, prize, sections };
 }
 
-/** `story` is the AI-written match report (services/ai-writer.ts). It replaces the sections; without one they are the message. */
+/** `story` is the AI-written match report (services/ai-writer.ts). It replaces the sections, except the prize; without one they are the message. */
 export function recapToTelegramHtml(recap: Recap, story: string | null = null): string {
   const parts = [`<b>Gameweek ${recap.gw} recap</b> — ${escapeHtml(recap.leagueName)}`];
-  if (story) return [...parts, escapeHtml(story)].join("\n\n");
-  for (const section of recap.sections) {
-    parts.push(`<b>${escapeHtml(section.title)}</b>\n${section.lines.map(escapeHtml).join("\n")}`);
-  }
+  const render = (section: RecapSection) => `<b>${escapeHtml(section.title)}</b>\n${section.lines.map(escapeHtml).join("\n")}`;
+  if (story) return [...parts, ...(recap.prize ? [render(recap.prize)] : []), escapeHtml(story)].join("\n\n");
+  parts.push(...recap.sections.map(render));
   if (recap.provisional) parts.push("<i>Gameweek still in play — scores can move.</i>");
   return parts.join("\n\n");
 }

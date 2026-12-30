@@ -16,6 +16,7 @@ import { formatEatDate, monthOf } from "@/lib/time";
 import { buildLivePointsMap, resolveProvisionalPicks } from "@/services/fpl-live";
 import { buildH2HTable, type H2HTableRow } from "@/services/h2h";
 import { fetchPicks, getLeagueSnapshot, type LeagueSnapshot, type ManagerSnapshot } from "@/services/league";
+import { leaders } from "@/services/midseason";
 import { computeManagersOfTheMonth } from "@/services/prizes";
 import type { RecapInput, RecapManager } from "@/services/recap";
 import { applyProvisionalHistory, getSettlement } from "@/services/settled";
@@ -186,6 +187,7 @@ export function buildPreviewFacts(input: PreviewInput) {
   );
   const race = computeManagersOfTheMonth(managers, playedThisMonth, settledGameweeks)[0];
 
+  const prize = leagueConfig.midseasonPrize;
   const chipsExpiring = managers
     .map((m) => ({
       manager: m.player_name,
@@ -224,6 +226,9 @@ export function buildPreviewFacts(input: PreviewInput) {
         .map((s) => ({ manager: s.player_name, gameweekWins: s.wins, points: s.points })),
     },
     chipsExpiringAtThisDeadline: chipsExpiring,
+    ...(prize && next.id <= prize.gameweek
+      ? { midseasonPrize: { amountBirr: prize.amountBirr, wonByLeaderAfterGameweek: prize.gameweek, decidedThisGameweek: next.id === prize.gameweek } }
+      : {}),
   };
 }
 
@@ -269,6 +274,23 @@ export async function loadPreviewFacts(): Promise<PreviewFacts | null> {
 
 // --- Who can still catch whom (/ask) ---
 
+/** The mid-season prize: how much is left to play before it is decided, or who won it. */
+export function midseasonPrizeFacts(managers: ManagerSnapshot[], settled: Set<number>, currentGameweek: number) {
+  const prize = leagueConfig.midseasonPrize;
+  if (!prize) return null;
+  const { gameweek, amountBirr } = prize;
+  const decided = settled.has(gameweek);
+  return {
+    amountBirr,
+    goesTo: `the leader of the league table at the end of gameweek ${gameweek}`,
+    decided,
+    wonBy: decided
+      ? leaders(managers.map((m) => ({ name: m.player_name, total: settledRows(m.history, settled).filter((h) => h.event <= gameweek).reduce((sum, h) => sum + net(h), 0) })))
+      : null,
+    fullGameweeksLeftBeforeItIsDecided: decided ? 0 : Math.max(0, gameweek - currentGameweek),
+  };
+}
+
 export interface RaceInput {
   managers: ManagerSnapshot[];
   settledGameweeks: Set<number>;
@@ -313,6 +335,7 @@ export function buildRaceFacts(input: RaceInput) {
   return {
     currentGameweek,
     currentGameweekStillInPlay: inPlay,
+    midseasonPrize: midseasonPrizeFacts(managers, settledGameweeks, currentGameweek),
     gameweeksLeftAfterThisOne: input.lastGameweek - currentGameweek,
     managers: byRank.map((m) => {
       const rows = settledRows(m.history, settledGameweeks).map(net);

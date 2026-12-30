@@ -17,6 +17,7 @@ import { escapeHtml, sendMessage, telegramConfigured } from "@/lib/telegram";
 import { getLeagueSnapshot } from "@/services/league";
 import { withUpstreamCounter, logTelemetry } from "@/lib/fpl/telemetry";
 import { formatDeadlineReminder, formatManagerOfTheMonth } from "@/services/bot-replies";
+import { midseasonCorrection } from "@/services/midseason";
 import { getPrizes } from "@/services/prizes";
 import { recapStory, storyKey } from "@/services/ai-writer";
 import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap";
@@ -54,7 +55,7 @@ async function checkScores(
     const snapshot = await getLeagueSnapshot(current.id);
     const scores: StoredScores = {};
     for (const m of snapshot.managers) {
-      scores[m.entry] = { player_name: m.player_name, entry_name: m.entry_name, net_points: m.net_points };
+      scores[m.entry] = { player_name: m.player_name, entry_name: m.entry_name, net_points: m.net_points, total_points: m.total_points };
     }
     await setState(key, scores, PROVISIONAL_TTL);
     return "sent";
@@ -70,15 +71,24 @@ async function checkScores(
     if (!(await claimOnce(`settled:${gw}`, RECAP_CLAIM_TTL))) continue;
     try {
       const official = new Map<number, number>();
+      const totalsBefore: Array<{ name: string; total: number }> = [];
+      const totalsAfter: Array<{ name: string; total: number }> = [];
       await Promise.all(
-        Object.keys(stored).map(async (entryStr) => {
+        Object.entries(stored).map(async ([entryStr, score]) => {
           const entry = Number(entryStr);
           const history = await client.history(entry);
           const row = history.current.find((g) => g.event === gw);
-          if (row) official.set(entry, row.points - (row.event_transfers_cost || 0));
+          if (!row) return;
+          official.set(entry, row.points - (row.event_transfers_cost || 0));
+          if (score.total_points !== undefined) {
+            totalsBefore.push({ name: score.player_name, total: score.total_points });
+            totalsAfter.push({ name: score.player_name, total: row.total_points });
+          }
         })
       );
-      const text = formatScoreChanges(gw, diffScores(stored, official), escapeHtml);
+      const changes = formatScoreChanges(gw, diffScores(stored, official), escapeHtml);
+      const prize = midseasonCorrection(gw, totalsBefore, totalsAfter);
+      const text = [changes, prize && escapeHtml(prize)].filter(Boolean).join("\n\n") || null;
       // The saved story was written from the provisional scores; the next /recap writes it afresh.
       if (text) await deleteState(storyKey(gw));
       if (text) await sendMessage(text);

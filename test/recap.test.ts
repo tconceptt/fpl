@@ -176,6 +176,15 @@ describe("rendering", () => {
     );
   });
 
+  it("opens the prize gameweek's recap with the mid-season winner, with or without a story", () => {
+    const recap = buildRecap({ ...input, gw: 19 });
+    for (const html of [recapToTelegramHtml(recap), recapToTelegramHtml(recap, "The story.")]) {
+      expect(html).toContain("</b> — Qitawrari &amp; Co\n\n<b>Mid-season prize</b>\n🎉 Congratulations Amy!");
+    }
+    expect(recapToTelegramHtml(buildRecap({ ...input, gw: 19, provisional: true }))).not.toContain("prize");
+    expect(recapToTelegramHtml(buildRecap(input))).not.toContain("prize");
+  });
+
   it("plain text has no tags", () => {
     const text = recapToPlainText(buildRecap(input));
     expect(text).not.toMatch(/<[a-z]/);

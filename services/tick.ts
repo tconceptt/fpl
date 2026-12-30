@@ -93,6 +93,8 @@ export interface StoredScore {
   player_name: string;
   entry_name: string;
   net_points: number;
+  /** Season total, to tell whether the mid-season prize changes hands. */
+  total_points?: number;
 }
 
 /** entry -> provisional score, as stored at the final whistle. */

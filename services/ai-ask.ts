@@ -17,13 +17,16 @@ import { ASK_MODEL, anthropic, logAiError, textOf } from "@/lib/ai";
 import { recordSpend } from "@/lib/ai-usage";
 import { chipLabel, chipStatus, chipWindowsFromBootstrap } from "@/lib/chips";
 import { formatEatDate } from "@/lib/time";
+import { leagueConfig } from "@/config/league";
 import { getStatsData } from "@/app/stats/getStatData";
-import { findManagers, loadPreviewFacts, loadRaceFacts, loadSeasonFacts } from "@/services/ai-facts";
+import { findManagers, midseasonPrizeFacts, loadPreviewFacts, loadRaceFacts, loadSeasonFacts } from "@/services/ai-facts";
 import { plainText } from "@/services/ai-writer";
 import { getH2HPage } from "@/services/h2h";
 import { getLeagueSnapshot, type LeagueSnapshot, type ManagerSnapshot } from "@/services/league";
 import { getOwnershipPage } from "@/services/ownership";
+import { prizeAmount } from "@/services/midseason";
 import { getPrizes } from "@/services/prizes";
+import { applyProvisionalHistory, getSettlement } from "@/services/settled";
 import { getTeamPageData } from "@/services/team-page-service";
 import { getTransferFeed, groupTransfersByManager, netTransfers } from "@/services/transfers";
 
@@ -77,7 +80,7 @@ function askTools(current: LeagueSnapshot) {
     betaZodTool({
       name: "get_race",
       description:
-        "What decides who can catch or overtake whom, for every manager: points behind the leader now and roughly once this gameweek ends, players still to play, form, season average, chips left and how many of them can still be played before they expire, plus what each chip has been worth in this league so far. Use it for any question about chances, the title race, catching someone or avoiding last place.",
+        "What decides who can catch or overtake whom, for every manager: points behind the leader now and roughly once this gameweek ends, players still to play, form, season average, chips left and how many of them can still be played before they expire, plus what each chip has been worth in this league so far. Use it for any question about chances, the title race, the mid-season prize, catching someone or avoiding last place.",
       inputSchema: z.object({}),
       run: async () => JSON.stringify(await loadRaceFacts(current)),
     }),
@@ -202,11 +205,12 @@ function askTools(current: LeagueSnapshot) {
     }),
     betaZodTool({
       name: "get_prizes",
-      description: "Manager of the month for every finished month, and the chip master leaderboard with the points each chip earned.",
+      description: "The mid-season prize and who won it once decided, manager of the month for every finished month, and the chip master leaderboard with the points each chip earned.",
       inputSchema: z.object({}),
       run: async () => {
-        const prizes = await getPrizes();
+        const [prizes, settlement] = await Promise.all([getPrizes(), getSettlement()]);
         return JSON.stringify({
+          midseasonPrize: midseasonPrizeFacts(applyProvisionalHistory(current), new Set(settlement.settledGameweeks), latest),
           managersOfTheMonth: prizes.managersOfTheMonth.map((m) => ({
             month: m.label,
             gameweeks: m.gameweeks,
@@ -275,11 +279,17 @@ function systemPrompt(current: LeagueSnapshot, now: Date): string {
     .sort((a, b) => a.rank - b.rank)
     .map((m) => `${m.player_name} (${m.entry_name})`)
     .join(", ");
+  const prize = leagueConfig.midseasonPrize;
+  const prizeNote = prize
+    ? `
+
+The league has a mid-season prize of ${prizeAmount(prize)} for whoever leads the league table at the end of gameweek ${prize.gameweek}. Questions about "the 10k", "the ${prize.amountBirr.toLocaleString("en-US")}", the money or the mid-season (or half-season) prize, in any language, mean this. It is separate from winning the league. To say who is likely to win it, use get_race and look only as far as the end of gameweek ${prize.gameweek}: with so little left, the gap once this gameweek ends and the chips usable by then decide it, and long-run form hardly matters. Leading now does not make someone the favourite: if a chaser's gap is smaller than what their chip usually adds, and the leader has no chip, the chaser is the favourite. If it is already decided, say who won it.`
+    : "";
   return `You are the assistant in the Telegram group of "${current.leagueName}", a Fantasy Premier League mini-league of friends, most of them Ethiopian. "Qitawrari" is the league's name for whoever finishes last.
 
 Answer questions about this league using the tools. Look things up before answering, even when the question seems simple: you know nothing about this season except what the tools return. Before you give a number that no tool gives directly, work the calculation out step by step in your thinking.
 
-Questions about chances (who can catch the leader, who will win, who is in danger of finishing last) are fair to answer with a judgement. Go through every manager within reach, not only the nearest two, and compare each with the person being chased on the gap once this gameweek ends, form, and chips that can still be played. The nearest rival is not always the likeliest. This gameweek's deadline has passed, so no chip can be played in it any more. A chip expected to earn a few points matters when the gap is small and doesn't when it is large. Name your pick, give the two or three reasons that decided it, and mention another manager only if they have a real chance too. Keep the gap in proportion to the gameweeks left: 20 points is a lot with 3 to go and little with 20 to go, so don't call something settled early in the season. New chips that everyone gets later favour nobody.
+Questions about chances (who can catch the leader, who will win, who is in danger of finishing last) are fair to answer with a judgement. Go through every manager within reach, not only the nearest two, and compare each with the person being chased on the gap once this gameweek ends, form, and chips that can still be played. The nearest rival is not always the likeliest. This gameweek's deadline has passed, so no chip can be played in it any more. A chip expected to earn a few points matters when the gap is small and doesn't when it is large. Name your pick, give the two or three reasons that decided it, and mention another manager only if they have a real chance too. Keep the gap in proportion to the gameweeks left: 20 points is a lot with 3 to go and little with 20 to go, so don't call something settled early in the season. New chips that everyone gets later favour nobody.${prizeNote}
 
 If the tools can't answer something, say so in one sentence and say what you can answer instead. Don't fill gaps from memory: no guesses about injuries, fixtures, transfer news or exact future scores. If a name matches several people, ask which one. If a question has nothing to do with the league or fantasy football, decline in one light sentence.
 
