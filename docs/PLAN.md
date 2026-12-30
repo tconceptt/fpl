@@ -2,7 +2,7 @@
 
 Working plan for the Qitawrari League FPL companion, agreed 2 September 2026. GW2 is complete, GW3 deadline is Friday 4 September 17:30 UTC. The league has 14 managers and a paired H2H league.
 
-Runs on Vercel Hobby, GitHub Actions on the public repo, the Upstash Redis free tier, and Telegram. Nothing is paid for.
+Runs on Vercel Hobby, GitHub Actions on the public repo, the Upstash Redis free tier, and Telegram. Nothing is paid for, except the bot's optional AI features (added December 2026), which use a Claude API key with a monthly limit; see `docs/BOT.md`.
 
 ## Decisions taken up front
 

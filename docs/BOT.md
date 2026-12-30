@@ -17,7 +17,22 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 | `/winners` | Managers who have won a gameweek: how many and which ones, most wins first |
 | `/prizes` | Manager of the month for every finished month, and the chip master leaderboard with each chip's points |
 | `/deadline` | The next deadline in EAT, with time remaining |
+| `/preview` | The coming gameweek: a short written preview, the H2H fixtures, form, and unused chips that expire at the deadline |
+| `/ask [question]` | An answer to any question about the league. Mentioning the bot, or replying to one of its answers, does the same |
+| `/roast [name]` | A roast of that manager (`me` works too); with no name, whoever scored lowest in the latest finished gameweek |
 | `/help` | This list |
+
+## AI features
+
+`/ask`, `/roast`, the written part of `/preview` and the recap itself are written by Claude. They need `ANTHROPIC_API_KEY` on Vercel. Without it `/ask` and `/roast` say they are switched off, and everything else works as before.
+
+- **Numbers come from code.** `services/ai-facts.ts` works out every figure first. `services/ai-writer.ts` rejects text containing a number that isn't in those facts, asks once for a rewrite, and otherwise leaves the text out. `/ask` calls read-only tools over the same services as the commands (`services/ai-ask.ts`), but its answers are not checked this way.
+- **One recap or the other.** The match report replaces the usual list of results, to keep the message short. Code checks that it names the week's winners and Qitawrari with their points. It gets up to about 40 seconds of the tick; if it fails, the usual recap is sent. A gameweek still in play always gets the usual recap, and so does the card on the gameweek page. It is saved as `story:{gw}`, so `/recap` shows the same text, and deleted when FPL's final scores differ.
+- **Tone.** Plain reporting, with a joke only when the facts are funny by themselves. The rules are in `VOICE` and `TASKS` in `services/ai-writer.ts`, and in the system prompt in `services/ai-ask.ts`.
+- **Chances.** For questions like "who can catch the leader", `/ask` uses `buildRaceFacts`: the gap now, a rough gap once the current gameweek ends, form, and the chips each manager can still play in time.
+- **Models.** Claude Opus 5.6 writes, Claude Haiku 5.5 answers questions (`lib/ai.ts`).
+- **Limits.** 10 AI requests per person and 60 for the group per day, and a monthly spending limit of $3 (`AI_MONTHLY_BUDGET_USD` changes it). The last $0.50 is kept for recaps. See `lib/ai-usage.ts`. The limit is the bot's own estimate, checked before each request, so set a spend limit in the Claude Console too.
+- **Privacy.** Only text addressed to the bot is sent to Anthropic: the question, and the bot's own message if it is a reply to one. Other people's messages, Telegram names and ids are not. League data (names, team names, scores) is.
 
 ## One-time setup
 
@@ -37,6 +52,8 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
    | `TELEGRAM_CHAT_ID` | the group id above |
    | `TELEGRAM_WEBHOOK_SECRET` | any long random string, e.g. `openssl rand -hex 32` |
    | `CRON_SECRET` | another random string |
+   | `ANTHROPIC_API_KEY` | optional, for the AI features: a key from the Claude Console |
+   | `AI_MONTHLY_BUDGET_USD` | optional, default 3 |
 
    `KV_REST_API_URL` and `KV_REST_API_TOKEN` are already set by the Upstash integration; the bot's once-only state lives there.
 4. **Register the webhook** against the production URL:
@@ -60,9 +77,11 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 
 - **Manager of the month** fires once per month, right after the recap, when the current event is the last gameweek whose deadline falls in its EAT calendar month and it has settled (every fixture played, or FPL has checked it). The claim is `month:{yyyy-mm}`. Unlike the recap it is not dropped when the final-whistle tick is missed: it stays due until it is claimed or the next gameweek becomes current, so it is also sent for a month that had already ended when the tick was first deployed.
 
-The recap text comes from `services/recap.ts`, a pure function of the league snapshot. The same text is shown as a card on the gameweek page. The month award comes from `services/prizes.ts`, the same computation behind `/prizes`.
+The usual recap text comes from `services/recap.ts`, a pure function of the league snapshot. The same text is shown as a card on the gameweek page. The month award comes from `services/prizes.ts`, the same computation behind `/prizes`.
 
 ## Local testing
+
+The webhook answers `{"ok":true}` straight away and sends the reply afterwards, so look for the reply in Telegram or the server log, not in the response.
 
 Without Telegram variables the tick route returns 503 and the webhook 401, and the once-only claims fall back to memory. To exercise a command locally without Telegram, call the formatters directly in a test, or POST a fake update:
 

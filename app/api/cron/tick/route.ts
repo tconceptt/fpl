@@ -18,7 +18,8 @@ import { getLeagueSnapshot } from "@/services/league";
 import { withUpstreamCounter, logTelemetry } from "@/lib/fpl/telemetry";
 import { formatDeadlineReminder, formatManagerOfTheMonth } from "@/services/bot-replies";
 import { getPrizes } from "@/services/prizes";
-import { getRecap, recapToTelegramHtml } from "@/services/recap";
+import { recapStory, storyKey } from "@/services/ai-writer";
+import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap";
 import { decideTick, diffScores, formatScoreChanges, type StoredScores } from "@/services/tick";
 import { findCurrentEvent, fixturesAllPlayed } from "@/services/settled";
 
@@ -29,6 +30,9 @@ const REMINDER_CLAIM_TTL = 7 * 24 * 60 * 60;
 const RECAP_CLAIM_TTL = 30 * 24 * 60 * 60;
 const MONTH_CLAIM_TTL = 90 * 24 * 60 * 60;
 const PROVISIONAL_TTL = 30 * 24 * 60 * 60;
+/** How far into the run the AI story may still be writing; the rest is for sending and the later checks. */
+const STORY_DEADLINE_MS = 40_000;
+const MIN_STORY_MS = 5_000;
 
 /**
  * Store the provisional scores at the final whistle (once), and once FPL
@@ -75,6 +79,8 @@ async function checkScores(
         })
       );
       const text = formatScoreChanges(gw, diffScores(stored, official), escapeHtml);
+      // The saved story was written from the provisional scores; the next /recap writes it afresh.
+      if (text) await deleteState(storyKey(gw));
       if (text) await sendMessage(text);
       await deleteState(`provisional:${gw}`);
       return text ? "sent" : "not-due";
@@ -139,8 +145,11 @@ export async function GET(request: Request) {
         const key = `recap:${decision.recap.gw}`;
         if (await claimOnce(key, RECAP_CLAIM_TTL)) {
           try {
-            const text = recapToTelegramHtml(await getRecap(decision.recap.gw));
-            await sendMessage(text);
+            const input = await getRecapInput(decision.recap.gw);
+            // The story may take what is left of its share of this run, never the recap itself.
+            const timeLeft = STORY_DEADLINE_MS - (Date.now() - now.getTime());
+            const story = timeLeft > MIN_STORY_MS ? await recapStory(input, "recap", timeLeft) : null;
+            await sendMessage(recapToTelegramHtml(buildRecap(input), story));
             recap = "sent";
           } catch (error) {
             console.error("Recap failed:", error);

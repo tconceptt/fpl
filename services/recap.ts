@@ -166,8 +166,10 @@ export function buildRecap(input: RecapInput): Recap {
   return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, sections };
 }
 
-export function recapToTelegramHtml(recap: Recap): string {
+/** `story` is the AI-written match report (services/ai-writer.ts). It replaces the sections; without one they are the message. */
+export function recapToTelegramHtml(recap: Recap, story: string | null = null): string {
   const parts = [`<b>Gameweek ${recap.gw} recap</b> — ${escapeHtml(recap.leagueName)}`];
+  if (story) return [...parts, escapeHtml(story)].join("\n\n");
   for (const section of recap.sections) {
     parts.push(`<b>${escapeHtml(section.title)}</b>\n${section.lines.map(escapeHtml).join("\n")}`);
   }
@@ -238,8 +240,8 @@ export function recapInputFromSnapshot(
   };
 }
 
-/** The recap for `gw` (default: the current gameweek), from cached data. */
-export async function getRecap(gw?: number): Promise<Recap> {
+/** Everything the recap for `gw` (default: the current gameweek) is built from, from cached data. */
+export async function getRecapInput(gw?: number): Promise<RecapInput> {
   const snapshot = await getLeagueSnapshot(gw);
   const selected = snapshot.selectedGameweek;
   const entries = snapshot.managers.map((m) => m.entry);
@@ -266,7 +268,7 @@ export async function getRecap(gw?: number): Promise<Recap> {
   // whistle bonus is in and the numbers are what the league counts.
   const provisional = !settlement.settledGameweeks.includes(selected);
 
-  const input = recapInputFromSnapshot(
+  return recapInputFromSnapshot(
     snapshot,
     picks,
     live,
@@ -276,5 +278,8 @@ export async function getRecap(gw?: number): Promise<Recap> {
     buildH2HMatchups(matches, snapshot.managers),
     provisional
   );
-  return buildRecap(input);
+}
+
+export async function getRecap(gw?: number): Promise<Recap> {
+  return buildRecap(await getRecapInput(gw));
 }

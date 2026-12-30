@@ -1,5 +1,6 @@
 /**
- * Once-only claims for the bot's two scheduled messages (Phase 5.5). A
+ * Once-only claims for the bot's scheduled messages (Phase 5.5) and webhook
+ * updates, plus its small JSON state and counters. A
  * claim is a Redis `SET NX` with a TTL, so two overlapping ticks can never
  * both send the same reminder or recap. Falls back to an in-process map
  * without Redis, which is enough for local development and tests.
@@ -69,6 +70,22 @@ export async function deleteState(key: string): Promise<void> {
     return;
   }
   memState.delete(fullKey);
+}
+
+/**
+ * Add `amount` (an integer) to a counter and return the new total. The TTL is
+ * refreshed on every add, so a counter outlives its period by at most that.
+ */
+export async function addToCounter(key: string, amount: number, ttlSeconds: number): Promise<number> {
+  const fullKey = KEY_PREFIX + key;
+  const redis = getRedis();
+  if (redis) {
+    const [total] = await redis.pipeline().incrby(fullKey, amount).expire(fullKey, ttlSeconds).exec<[number, number]>();
+    return total;
+  }
+  const total = ((await getState<number>(key)) ?? 0) + amount;
+  memState.set(fullKey, { value: total, expiresAt: Date.now() + ttlSeconds * 1000 });
+  return total;
 }
 
 /** Test hook: forget every in-memory claim and state entry. */

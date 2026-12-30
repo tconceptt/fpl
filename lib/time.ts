@@ -29,6 +29,12 @@ export function monthOf(date: Date): MonthKey {
   return { key: `${p.year}-${String(monthNumber).padStart(2, "0")}`, label: `${p.month} ${p.year}` };
 }
 
+/** The EAT calendar day a moment falls in, "2026-09-04". */
+export function dayKey(date: Date): string {
+  const p = parts(date, { year: "numeric", month: "2-digit", day: "2-digit" });
+  return `${p.year}-${p.month}-${p.day}`;
+}
+
 /** "Fri 8:30 PM" */
 export function formatEat(date: Date): string {
   const p = parts(date, { weekday: "short", hour: "numeric", minute: "2-digit" });

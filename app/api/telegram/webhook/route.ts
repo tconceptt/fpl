@@ -5,25 +5,60 @@
  * (`TELEGRAM_CHAT_ID`) are answered — anything else is acknowledged and
  * dropped so Telegram doesn't retry it.
  *
- * Always returns 200 once the update has been read: a non-2xx makes
- * Telegram redeliver the same update, which would repeat a reply that
- * failed halfway.
+ * Telegram gets its 200 at once and the reply is worked out in `after()`,
+ * because an AI answer takes longer than Telegram waits before delivering
+ * the update again. Each update is also claimed once, so a redelivery never
+ * repeats a reply.
  */
 
-import { NextResponse } from "next/server";
-import { sendMessage } from "@/lib/telegram";
+import { NextResponse, after } from "next/server";
+import { claimOnce } from "@/lib/bot-state";
+import { botUserId, botUsername, sendMessage, withTyping } from "@/lib/telegram";
 import { withUpstreamCounter, logTelemetry } from "@/lib/fpl/telemetry";
-import { handleBotCommand, parseCommand } from "@/services/bot";
+import { commandContext, handleBotCommand, parseMessage, type IncomingMessage, type ParsedCommand } from "@/services/bot";
 
 export const maxDuration = 60;
 export const dynamic = "force-dynamic";
 
+const UPDATE_CLAIM_TTL = 24 * 60 * 60;
+
 interface TelegramUpdate {
-  message?: {
+  update_id?: number;
+  message?: IncomingMessage & {
     message_id: number;
-    text?: string;
     chat: { id: number | string; type: string };
   };
+}
+
+/** False only when this update was certainly handled already; without Redis it is better to answer twice than never. */
+async function firstDelivery(updateId: number | undefined): Promise<boolean> {
+  if (updateId === undefined) return true;
+  try {
+    return await claimOnce(`update:${updateId}`, UPDATE_CLAIM_TTL);
+  } catch (error) {
+    console.error("Could not claim Telegram update:", error);
+    return true;
+  }
+}
+
+async function reply(message: NonNullable<TelegramUpdate["message"]>, parsed: ParsedCommand, botId: number | null): Promise<void> {
+  await withUpstreamCounter(async () => {
+    let text: string;
+    try {
+      text = await withTyping(message.chat.id, () => handleBotCommand(parsed, commandContext(message, botId)));
+    } catch (error) {
+      console.error(`Bot command /${parsed.command} failed:`, error);
+      text = "Couldn't reach FPL just now — try again in a minute.";
+    } finally {
+      logTelemetry(`/api/telegram/webhook (${parsed.command})`);
+    }
+
+    try {
+      await sendMessage(text, { chatId: message.chat.id, replyToMessageId: message.message_id });
+    } catch (error) {
+      console.error("Telegram sendMessage failed:", error);
+    }
+  });
 }
 
 export async function POST(request: Request) {
@@ -45,28 +80,16 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, ignored: "chat" });
   }
 
-  const parsed = parseCommand(message.text);
+  const botId = botUserId();
+  const mayMention = message.text?.includes("@") && !message.text.startsWith("/");
+  const parsed = parseMessage(message, { id: botId, username: mayMention ? await botUsername() : null });
   if (!parsed) {
-    return NextResponse.json({ ok: true, ignored: "not a command" });
+    return NextResponse.json({ ok: true, ignored: "not addressed to the bot" });
+  }
+  if (!(await firstDelivery(update.update_id))) {
+    return NextResponse.json({ ok: true, ignored: "duplicate" });
   }
 
-  const path = `/api/telegram/webhook (${parsed.command})`;
-  return withUpstreamCounter(async () => {
-    let reply: string;
-    try {
-      reply = await handleBotCommand(parsed);
-    } catch (error) {
-      console.error(`Bot command /${parsed.command} failed:`, error);
-      reply = "Couldn't reach FPL just now — try again in a minute.";
-    } finally {
-      logTelemetry(path);
-    }
-
-    try {
-      await sendMessage(reply, { chatId: message.chat.id, replyToMessageId: message.message_id });
-    } catch (error) {
-      console.error("Telegram sendMessage failed:", error);
-    }
-    return NextResponse.json({ ok: true, command: parsed.command });
-  });
+  after(() => reply(message, parsed, botId));
+  return NextResponse.json({ ok: true, command: parsed.command });
 }

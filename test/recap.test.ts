@@ -170,6 +170,12 @@ describe("rendering", () => {
     expect(html.endsWith("<i>Gameweek still in play — scores can move.</i>")).toBe(true);
   });
 
+  it("shows the story instead of the sections when there is one", () => {
+    expect(recapToTelegramHtml(buildRecap(input), "Amy won & Ben didn't.")).toBe(
+      `<b>Gameweek 2 recap</b> — Qitawrari &amp; Co\n\nAmy won &amp; Ben didn't.`
+    );
+  });
+
   it("plain text has no tags", () => {
     const text = recapToPlainText(buildRecap(input));
     expect(text).not.toMatch(/<[a-z]/);

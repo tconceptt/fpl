@@ -24,6 +24,7 @@ import {
   clubsYetToPlay,
   getTransferFeed,
   groupTransfersByManager,
+  netTransfers,
   summarizeTransfers,
   transferGain,
   type TransferRow,
@@ -49,6 +50,31 @@ function row(entry: number, managerName: string, inPts: number, outPts: number, 
     activeChip: null,
   };
 }
+
+describe("netTransfers", () => {
+  const points: Record<string, number> = { Kinsky: 10, Steele: 0, Hill: 4, Gabriel: 2, Diop: 8, Saka: 5, Palmer: 6 };
+  const ids = Object.keys(points);
+  const type = (n: string) => (["Kinsky", "Steele"].includes(n) ? 1 : ["Saka", "Palmer"].includes(n) ? 3 : 2);
+  const move = (out: string, into: string): TransferRow => {
+    const base = row(1, "Eve", points[into], points[out]);
+    const info = (n: string) => ({ ...base.playerIn!, id: ids.indexOf(n) + 1, name: n, elementType: type(n) });
+    return { ...base, playerIn: info(into), playerOut: info(out) };
+  };
+  const names = (rows: TransferRow[]) => rows.map((r) => `${r.playerOut!.name}>${r.playerIn!.name}`);
+
+  it("cancels players tried and dropped again, keeping the same total gain", () => {
+    const raw = [move("Kinsky", "Steele"), move("Hill", "Gabriel"), move("Gabriel", "Diop"), move("Saka", "Palmer"), move("Palmer", "Saka")];
+    const net = netTransfers(raw);
+    expect(names(net)).toEqual(["Kinsky>Steele", "Hill>Diop"]);
+    const gain = (rows: TransferRow[]) => rows.reduce((sum, r) => sum + transferGain(r), 0);
+    expect(gain(net)).toBe(gain(raw));
+  });
+
+  it("leaves ordinary transfers alone", () => {
+    const raw = [move("Kinsky", "Steele"), move("Saka", "Palmer")];
+    expect(netTransfers(raw)).toBe(raw);
+  });
+});
 
 describe("summarizeTransfers", () => {
   it("returns nulls when nobody moved", () => {

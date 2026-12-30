@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCommand } from "@/services/bot";
+import { commandContext, parseCommand, parseMessage } from "@/services/bot";
 import { formatChips, formatDeadline, formatDeadlineReminder, formatGwSummary, formatH2H, formatTable, formatTransfers, formatWinners } from "@/services/bot-replies";
 import { chipWindowsFromBootstrap } from "@/lib/chips";
 import type { LeagueSnapshot, ManagerSnapshot } from "@/services/league";
@@ -23,6 +23,41 @@ describe("parseCommand", () => {
     expect(parseCommand("who is top?")).toBeNull();
     expect(parseCommand("/dance")).toBeNull();
     expect(parseCommand(undefined)).toBeNull();
+  });
+});
+
+describe("parseMessage", () => {
+  const bot = { id: 99, username: "shapata_bot" };
+  const fromBot = (text: string) => ({ text, from: { id: 99 } });
+
+  it("keeps a multi-line question whole", () => {
+    expect(parseMessage({ text: "/ask who is top?\nand who is last?" }, bot)).toEqual({ command: "ask", arg: "who is top?\nand who is last?" });
+    expect(parseMessage({ text: "/roast@shapata_bot Abel" }, bot)).toEqual({ command: "roast", arg: "Abel" });
+  });
+
+  it("treats a mention as a question, but not another bot's longer name", () => {
+    expect(parseMessage({ text: "@Shapata_Bot who is top?" }, bot)).toEqual({ command: "ask", arg: "who is top?" });
+    expect(parseMessage({ text: "hey @shapata_bot2 hi" }, bot)).toBeNull();
+    expect(parseMessage({ text: "@shapata_bot hi" }, { id: 99, username: null })).toBeNull();
+  });
+
+  it("follows up on AI answers, and on its other posts only when asked something", () => {
+    expect(parseMessage({ text: "and Ben", reply_to_message: fromBot("🤖 Amy is top") }, bot)).toEqual({ command: "ask", arg: "and Ben" });
+    expect(parseMessage({ text: "😂😂", reply_to_message: fromBot("🤖 Amy is top") }, bot)).toBeNull();
+    expect(parseMessage({ text: "haha poor Ben", reply_to_message: fromBot("Gameweek 3 recap") }, bot)).toBeNull();
+    expect(parseMessage({ text: "how did Ben do?", reply_to_message: fromBot("Gameweek 3 recap") }, bot)).toEqual({ command: "ask", arg: "how did Ben do?" });
+  });
+
+  it("ignores ordinary chat, replies between people, and other bots", () => {
+    expect(parseMessage({ text: "who is top?" }, bot)).toBeNull();
+    expect(parseMessage({ text: "really?", reply_to_message: { text: "I am top", from: { id: 5 } } }, bot)).toBeNull();
+    expect(parseMessage({ text: "/table", from: { id: 7, is_bot: true } }, bot)).toBeNull();
+  });
+
+  it("passes on only the bot's own message as context", () => {
+    const from = { id: 5, first_name: "Abel" };
+    expect(commandContext({ text: "x", from, reply_to_message: fromBot("🤖 hi") }, 99)).toEqual({ userId: 5, userName: "Abel", repliedTo: "🤖 hi" });
+    expect(commandContext({ text: "x", from, reply_to_message: { text: "private", from: { id: 6 } } }, 99).repliedTo).toBeNull();
   });
 });
 

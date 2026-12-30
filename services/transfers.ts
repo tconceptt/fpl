@@ -147,6 +147,56 @@ export function groupTransfersByManager(rows: TransferRow[]): ManagerTransfers[]
   );
 }
 
+/**
+ * One manager's moves for one gameweek reduced to what really changed. On a
+ * Wildcard or Free Hit FPL logs every edit, so a player tried and dropped
+ * again appears as both in and out. Those cancel; the players left are paired
+ * as they were logged where possible, else within their position. The total
+ * gain is the same as the raw rows'.
+ */
+export function netTransfers(rows: TransferRow[]): TransferRow[] {
+  type Side = { info: TransferPlayerInfo; points: number; yetToPlay: boolean };
+  const known = rows.filter((r) => r.playerIn && r.playerOut) as Array<TransferRow & { playerIn: TransferPlayerInfo; playerOut: TransferPlayerInfo }>;
+  const bought = new Set(known.map((r) => r.playerIn.id));
+  if (!known.some((r) => bought.has(r.playerOut.id))) return rows;
+
+  const sides = new Map<number, Side>();
+  const balance = new Map<number, number>();
+  for (const r of known) {
+    sides.set(r.playerIn.id, { info: r.playerIn, points: r.playerInPoints, yetToPlay: r.playerInYetToPlay });
+    sides.set(r.playerOut.id, { info: r.playerOut, points: r.playerOutPoints, yetToPlay: r.playerOutYetToPlay });
+    balance.set(r.playerIn.id, (balance.get(r.playerIn.id) ?? 0) + 1);
+    balance.set(r.playerOut.id, (balance.get(r.playerOut.id) ?? 0) - 1);
+  }
+  const byPosition = (a: Side, b: Side) =>
+    a.info.elementType - b.info.elementType || b.info.price - a.info.price || a.info.name.localeCompare(b.info.name);
+  const ins = [...sides.values()].filter((s) => balance.get(s.info.id)! > 0).sort(byPosition);
+  const outs = [...sides.values()].filter((s) => balance.get(s.info.id)! < 0).sort(byPosition);
+
+  const result = rows.filter((r) => !r.playerIn || !r.playerOut);
+  const pair = (i: number, o: number) => {
+    const [playerIn] = ins.splice(i, 1);
+    const [playerOut] = outs.splice(o, 1);
+    result.push({
+      ...rows[0],
+      playerIn: playerIn.info,
+      playerInPoints: playerIn.points,
+      playerInYetToPlay: playerIn.yetToPlay,
+      playerOut: playerOut.info,
+      playerOutPoints: playerOut.points,
+      playerOutYetToPlay: playerOut.yetToPlay,
+    });
+  };
+  for (const r of known) {
+    const i = ins.findIndex((s) => s.info.id === r.playerIn.id);
+    const o = outs.findIndex((s) => s.info.id === r.playerOut.id);
+    if (i >= 0 && o >= 0) pair(i, o);
+  }
+  // FPL only swaps like for like, so what is left matches up position by position.
+  while (ins.length > 0 && outs.length > 0) pair(0, 0);
+  return result;
+}
+
 async function fetchTransfers(entries: number[]): Promise<Map<number, EntryTransfer[]>> {
   const keys = entries.map((entry) => `transfers:${entry}`);
   const byKey = await cachedManyKind<EntryTransfer[]>("transfers", keys, async (missingKeys) => {

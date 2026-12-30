@@ -7,6 +7,7 @@
 import { chipDisplayOrder, chipLabel, chipStatus, groupChipWindowsByHalf, type ChipWindow } from "@/lib/chips";
 import { escapeHtml } from "@/lib/telegram";
 import { formatEatDate, formatRemaining } from "@/lib/time";
+import type { PreviewFacts } from "@/services/ai-facts";
 import type { H2HPage } from "@/services/h2h";
 import type { LeagueSnapshot, ManagerSnapshot } from "@/services/league";
 import type { ManagerOfTheMonth, Prizes } from "@/services/prizes";
@@ -249,6 +250,39 @@ export function formatDeadlineReminder(nextEvent: { id: number; deadline_time: s
   return `⏰ <b>GW${nextEvent.id} deadline in ${minutes} minute${minutes === 1 ? "" : "s"}</b> — don't be a ቢራሳ!`;
 }
 
+/** Starts every AI answer, so a reply to one is recognised as a follow-up question. */
+export const AI_MARK = "🤖";
+
+export function formatAiReply(text: string): string {
+  return `${AI_MARK} ${e(text)}`;
+}
+
+export function formatPreview(facts: PreviewFacts, story: string | null): string {
+  const parts = [`🔮 <b>GW${facts.gameweek} preview</b> — deadline ${e(facts.deadline)}`];
+  if (story) parts.push(e(story));
+
+  if (facts.headToHead.length > 0) {
+    const side = (s: PreviewFacts["headToHead"][number]["home"]) =>
+      e(s.manager) + (s.leagueRank === null ? "" : ` (#${s.leagueRank})`);
+    parts.push(["<b>Head to head</b>", ...facts.headToHead.map((m) => `${side(m.home)} v ${side(m.away)}`)].join("\n"));
+  }
+  if (facts.form.best.length > 0) {
+    const row = (r: { name: string; average: number }) => `${e(r.name)} ${r.average}`;
+    parts.push(
+      `<b>Form</b> (average, last ${facts.form.gameweeksCounted})\n🔥 ${facts.form.best.map(row).join(", ")}\n🥶 ${facts.form.worst.map(row).join(", ")}`
+    );
+  }
+  if (facts.chipsExpiringAtThisDeadline.length > 0) {
+    parts.push(
+      [
+        `⚠️ <b>Chips that expire after GW${facts.gameweek}</b>`,
+        ...facts.chipsExpiringAtThisDeadline.map((r) => `${e(r.manager)}: ${r.chips.map(e).join(", ")}`),
+      ].join("\n")
+    );
+  }
+  return parts.join("\n\n");
+}
+
 export function helpText(): string {
   return [
     "<b>Commands</b>",
@@ -261,6 +295,9 @@ export function helpText(): string {
     "/winners — who has won a gameweek, and which ones",
     "/prizes — managers of the month and the chip master race",
     "/deadline — the next deadline",
+    "/preview — what to watch in the coming gameweek",
+    "/ask [question] — ask anything about the league, or mention me",
+    "/roast [name] — a roast, by default for the last Qitawrari of the week",
     `Chip labels: ${chipDisplayOrder.map((n) => `${CHIP_ABBR[n]} ${chipLabel(n)}`).join(", ")}`,
   ].join("\n");
 }

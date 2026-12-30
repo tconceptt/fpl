@@ -116,3 +116,49 @@ export async function sendMessage(text: string, opts: SendMessageOptions = {}): 
     });
   }
 }
+
+/** The bot's own user id: the part of its token before the colon. */
+export function botUserId(): number | null {
+  const id = Number.parseInt(process.env.TELEGRAM_BOT_TOKEN?.split(":")[0] ?? "", 10);
+  return Number.isFinite(id) ? id : null;
+}
+
+let cachedUsername: string | undefined;
+
+/** The bot's @username (without the @), asked of Telegram once per instance; null if it can't be read. */
+export async function botUsername(): Promise<string | null> {
+  if (cachedUsername) return cachedUsername;
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) return null;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${token}/getMe`, { signal: AbortSignal.timeout(5000) });
+    const body = (await response.json()) as { result?: { username?: string } };
+    cachedUsername = body.result?.username;
+  } catch {
+    // Not logged with its error: a failed fetch can carry the URL, token included.
+    console.error("Telegram getMe failed");
+  }
+  return cachedUsername ?? null;
+}
+
+const TYPING_INTERVAL_MS = 4500;
+
+/** Show "typing…" in the chat while `fn` runs. Telegram clears it after 5 seconds, so it is repeated. */
+export async function withTyping<T>(chatId: string | number, fn: () => Promise<T>): Promise<T> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const ping = () => {
+    if (!token) return;
+    fetch(`https://api.telegram.org/bot${token}/sendChatAction`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, action: "typing" }),
+    }).catch(() => {});
+  };
+  ping();
+  const timer = setInterval(ping, TYPING_INTERVAL_MS);
+  try {
+    return await fn();
+  } finally {
+    clearInterval(timer);
+  }
+}
