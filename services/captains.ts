@@ -73,9 +73,10 @@ export function buildCaptainFacts(managers: Array<{ entry: number; player_name: 
 
   return {
     gameweeks: gameweeks.length > 0 ? `${gameweeks[0]} to ${gameweeks.at(-1)}` : "none",
-    note: "Points are the player's own, before doubling or tripling. comparedWithLeagueAverage is the season total against the average captain in the league each gameweek: well below zero means worse captains than the rest.",
+    note: "Points are the player's own, before doubling or tripling. comparedWithLeagueAverage is the season total against the average captain in the league each gameweek: well below zero means worse captains than the rest. If tiedWith has names, they share that position: nobody is the best or worst alone.",
     managers: rows.map(({ entry, ...row }) => ({
       position: 1 + rows.filter((o) => o.totalPoints > row.totalPoints).length,
+      tiedWith: rows.filter((o) => o.entry !== entry && o.totalPoints === row.totalPoints).map((o) => o.manager),
       ...row,
       ...(entry === detailFor
         ? {

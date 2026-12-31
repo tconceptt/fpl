@@ -23,6 +23,12 @@ describe("buildCaptainFacts", () => {
     });
   });
 
+  it("says who shares a position", () => {
+    const tied = buildCaptainFacts(managers, [week(1, 1, "Haaland", 8), week(2, 1, "Salah", 8)]);
+    expect(tied.managers.map((m) => [m.position, m.manager, m.tiedWith])).toEqual([[1, "Abel", ["Ben"]], [1, "Ben", ["Abel"]]]);
+    expect(facts.managers[0].tiedWith).toEqual([]);
+  });
+
   it("lists every gameweek only for the manager asked about, and copes with none", () => {
     expect(facts.managers[1]).toHaveProperty("everyGameweek.length", 3);
     expect(facts.managers[0]).not.toHaveProperty("everyGameweek");

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { costMicroUsd, resetAnthropic, WRITER_MODEL, ASK_MODEL, CHAT_MODEL } from "@/lib/ai";
 import { DAILY_LIMIT_PER_PERSON, recordSpend, takeAllowance, withinBudget } from "@/lib/ai-usage";
 import { getState, resetMemoryClaims } from "@/lib/bot-state";
+import { leagueConfig } from "@/config/league";
 import { missingResults, plainText, recapStory, storyKey, unknownNumbers, writeRoast } from "@/services/ai-writer";
 import type { RoastFacts } from "@/services/ai-facts";
 import type { RecapInput } from "@/services/recap";
@@ -143,6 +144,13 @@ describe("writeRoast", () => {
     expect(sent(0).messages[0].content).not.toContain("even your bench");
     expect(sent(1).messages[0].content).toContain("even your bench");
     expect(sent(2).messages[0].content).not.toContain("even your bench");
+  });
+
+  it("praises the bot's maker instead of roasting him", async () => {
+    fetchMock.mockImplementation(async () => claudeSays("I would sooner roast the sun."));
+    await writeRoast(904, { ...facts, manager: `${leagueConfig.botCreator.name} Aberra` } as RoastFacts, 5000);
+    expect(sent(0).system).toContain(leagueConfig.botCreator.title);
+    expect(sent(0).system).not.toMatch(/You write roasts/);
   });
 
   it("still rejects a number that isn't in the facts", async () => {
