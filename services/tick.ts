@@ -150,13 +150,20 @@ function sameNames(a: string[], b: string[]): boolean {
 }
 
 /** Telegram HTML for a score check that found changes; null when nothing moved. */
-export function formatScoreChanges(gw: number, diff: ScoreDiff, escape: (s: string) => string = (s) => s): string | null {
+export function formatScoreChanges(
+  gw: number,
+  diff: ScoreDiff,
+  escape: (s: string) => string = (s) => s,
+  /** entry -> the players behind the change, when known. */
+  reasons: Map<number, Array<{ player: string; change: number; reason: string }>> = new Map()
+): string | null {
   if (diff.changes.length === 0) return null;
-  const lines = diff.changes.map((c) => {
-    const delta = c.after - c.before;
-    return `${escape(c.player_name)}: ${c.before} → <b>${c.after}</b> (${delta > 0 ? "+" : "−"}${Math.abs(delta)})`;
-  });
-  const parts = [`📋 <b>FPL has finalised GW${gw}</b> — ${lines.length} score${lines.length === 1 ? "" : "s"} changed`, ...lines];
+  const signed = (n: number) => `${n > 0 ? "+" : "−"}${Math.abs(n)}`;
+  const lines = diff.changes.flatMap((c) => [
+    `${escape(c.player_name)}: ${c.before} → <b>${c.after}</b> (${signed(c.after - c.before)})`,
+    ...(reasons.get(c.entry) ?? []).map((r) => `   ${escape(r.player)} ${signed(r.change)}: ${escape(r.reason)}`),
+  ]);
+  const parts = [`📋 <b>FPL has finalised GW${gw}</b> — ${diff.changes.length} score${diff.changes.length === 1 ? "" : "s"} changed`, ...lines];
   if (!sameNames(diff.winnersBefore, diff.winnersAfter)) {
     parts.push(
       "",

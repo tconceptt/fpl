@@ -21,6 +21,7 @@ import { midseasonCorrection } from "@/services/midseason";
 import { getPrizes } from "@/services/prizes";
 import { recapStory, storyKey } from "@/services/ai-writer";
 import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap";
+import { saveChanges, saveRecord } from "@/services/score-changes";
 import { decideTick, diffScores, formatScoreChanges, type StoredScores } from "@/services/tick";
 import { findCurrentEvent, fixturesAllPlayed } from "@/services/settled";
 
@@ -57,6 +58,8 @@ async function checkScores(
     for (const m of snapshot.managers) {
       scores[m.entry] = { player_name: m.player_name, entry_name: m.entry_name, net_points: m.net_points, total_points: m.total_points };
     }
+    // The players behind each score, so the review can be explained later. The scores matter more: never lose them to this.
+    await saveRecord(current.id, snapshot.managers).catch((error) => console.error(`Saving the GW${current.id} record failed:`, error));
     await setState(key, scores, PROVISIONAL_TTL);
     return "sent";
   }
@@ -86,7 +89,12 @@ async function checkScores(
           }
         })
       );
-      const changes = formatScoreChanges(gw, diffScores(stored, official), escapeHtml);
+      const details = await saveChanges(gw).catch((error) => {
+        console.error(`Explaining the GW${gw} changes failed:`, error);
+        return null;
+      });
+      const reasons = new Map((details?.managers ?? []).map((m) => [m.entry, m.because]));
+      const changes = formatScoreChanges(gw, diffScores(stored, official), escapeHtml, reasons);
       const prize = midseasonCorrection(gw, totalsBefore, totalsAfter);
       const text = [changes, prize && escapeHtml(prize)].filter(Boolean).join("\n\n") || null;
       // The saved story was written from the provisional scores; the next /recap writes it afresh.

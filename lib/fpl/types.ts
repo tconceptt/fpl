@@ -76,6 +76,41 @@ export interface Fixture {
   stats: FixtureStat[];
 }
 
+/** A match in the season-long list, played or still to come. */
+export interface SeasonFixture {
+  /** Null while a postponed match has no gameweek. */
+  event: number | null;
+  kickoff_time: string | null;
+  finished: boolean;
+  team_h: number;
+  team_a: number;
+  team_h_score: number | null;
+  team_a_score: number | null;
+  /** FPL's rating for that side, 1 (easiest) to 5 (hardest). */
+  team_h_difficulty: number;
+  team_a_difficulty: number;
+}
+
+/** The season figures used for advice. Kept out of `BootstrapPlayer`, which every page loads. */
+export interface PlayerSeasonStats {
+  id: number;
+  chance_of_playing_next_round: number | null;
+  news_added: string | null;
+  form: string;
+  points_per_game: string;
+  total_points: number;
+  minutes: number;
+  starts: number;
+  goals_scored: number;
+  assists: number;
+  expected_goal_involvements_per_90: number;
+  expected_goals_conceded_per_90: number;
+  defensive_contribution_per_90: number;
+  penalties_order: number | null;
+  corners_and_indirect_freekicks_order: number | null;
+  direct_freekicks_order: number | null;
+}
+
 export interface LivePlayerStats {
   minutes: number;
   bonus: number;
@@ -125,6 +160,8 @@ export interface TeamDetails {
     event_transfers_cost: number;
     points_on_bench: number;
     points: number;
+    /** Money left after the deadline, in tenths of a million. */
+    bank?: number;
   };
   picks: TeamPick[];
 }

@@ -1,6 +1,6 @@
 # Telegram bot
 
-The bot answers commands in the league group and sends at most four messages on its own: a deadline reminder inside the last 30 minutes, a recap at the final whistle of the last fixture, the manager of the month right after the recap of a month's last gameweek, and — only if anything differs — a list of score changes once FPL has finalised the gameweek (auto-subs, bonus or dubious-goals corrections). Everything else is on command.
+The bot answers commands in the league group and sends at most four messages on its own: a deadline reminder inside the last 30 minutes, a recap at the final whistle of the last fixture, the manager of the month right after the recap of a month's last gameweek, and — only if anything differs — a list of score changes, with the players behind them, once FPL has finalised the gameweek (auto-subs, bonus or dubious-goals corrections). Everything else is on command.
 
 A gameweek counts the moment its last match is played, not when FPL flips `data_checked` (which can be a day later): until then scores come from live data with auto-subs and the vice-captain swap applied on our side, and the tick keeps a copy of those provisional scores to compare against FPL's final figures. Times are East Africa Time with a 12-hour clock.
 
@@ -18,7 +18,7 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 | `/prizes` | Manager of the month for every finished month, and the chip master leaderboard with each chip's points |
 | `/deadline` | The next deadline in EAT, with time remaining |
 | `/preview` | The coming gameweek: a short written preview, the H2H fixtures, form, and unused chips that expire at the deadline |
-| `/ask [question]` | An answer to any question about the league. |
+| `/ask [question]` | An answer to any question about the league, or advice about the gameweeks to come |
 | A reply to any of the bot's messages, or a mention of it | A short reply in the group's own tone, with no command needed |
 | `/roast [name]` | A roast of that manager (`me` works too); with no name, whoever scored lowest in the latest finished gameweek |
 | `/help` | This list |
@@ -32,6 +32,10 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 - **Unclear names.** A name that fits two or three managers gets an answer for each. One that fits nobody exactly (a misspelling, or an Amharic name in English letters) is matched to the closest manager, and the reply says who it assumed. Closeness is worked out in code, by comparing how the names sound (`services/names.ts`), never by the model. A name that isn't close to anyone gets "no such manager". For `/roast`, more than three matches gets a "which one?".
 - **Replies without a command.** Any reply in words to one of the bot's messages, and any mention, is answered as chat: one or two short sentences, using the same tools and facts as `/ask` (`CHAT_STYLE` in `services/ai-ask.ts`). Emoji on their own are ignored. These count towards the limits below.
 - **Captains.** `services/captains.ts` lists every manager's captain for every settled gameweek. The finished list is saved for six hours, so only the first question after that is slow.
+- **Advice.** `services/advice.ts` puts together the season's fixtures, FPL's player statistics, predicted points, who owns whom in the league, and affordable transfers for one manager. A *differential* is a player at most two managers here own and under 25% of FPL does. The bot backs one when the prediction is close to the popular pick.
+- **Predicted points.** `services/predictions.ts` averages two public models for the next gameweek: [Onside](https://onsidearena.com/data) (CC BY 4.0) and [FPL Cat](https://fplcat.com/developers) (free with credit, which `/help` gives). FPL's own `ep_next` isn't used: it came last on [FPL Bench](https://www.fplbench.com). If one source fails the other is used alone, and with neither the bot argues from fixtures and form. Nothing free covers later gameweeks, so the bot never gives predicted points for those. Only the public files are downloaded; nothing about the league is sent.
+- **Score changes.** FPL keeps only final scores. At the final whistle the tick saves every team's players and points (`record:{gw}`), and once FPL has reviewed the gameweek `services/score-changes.ts` compares them. The differences go in the score-change message and are kept as `changes:{gw}` for `/ask`. The GW18 review happened before this existed, so its changes are written in the code.
+- **Maker.** `botCreator` in `config/league.ts` is who the bot is grateful to.
 - **Tone.** Plain reporting, with a joke only when the facts are funny by themselves. The rules are in `VOICE` and `TASKS` in `services/ai-writer.ts`, and in the system prompt in `services/ai-ask.ts`.
 - **Chances.** For questions like "who can catch the leader", `/ask` uses `buildRaceFacts`: the gap now, a rough gap once the current gameweek ends, form, and the chips each manager can still play in time.
 - **Models.** Claude Opus 5.6 writes, Claude Haiku 5.5 answers `/ask` (`lib/ai.ts`). Replies without a command use Claude Sonnet 5.6, which is wittier but costs about 2 cents each, until half the month's budget is spent; after that they use Haiku too.

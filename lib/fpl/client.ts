@@ -26,6 +26,8 @@ import type {
   H2HStandings,
   LeagueStandings,
   LiveGameweekData,
+  PlayerSeasonStats,
+  SeasonFixture,
   SlimBootstrap,
   TeamDetails,
   TeamHistory,
@@ -292,6 +294,43 @@ export async function bootstrap(): Promise<SlimBootstrap> {
 
 export async function fixtures(gw: number): Promise<Fixture[]> {
   return fetchJson<Fixture[]>(fplApiRoutes.fixtures(String(gw)));
+}
+
+export async function allFixtures(): Promise<SeasonFixture[]> {
+  const raw = await fetchJson<SeasonFixture[]>(fplApiRoutes.allFixtures);
+  return raw.map((f) => ({
+    event: f.event,
+    kickoff_time: f.kickoff_time,
+    finished: f.finished,
+    team_h: f.team_h,
+    team_a: f.team_a,
+    team_h_score: f.team_h_score,
+    team_a_score: f.team_a_score,
+    team_h_difficulty: f.team_h_difficulty,
+    team_a_difficulty: f.team_a_difficulty,
+  }));
+}
+
+export async function playerStats(): Promise<PlayerSeasonStats[]> {
+  const raw = await fetchJson<{ elements: PlayerSeasonStats[] }>(fplApiRoutes.bootstrap);
+  return raw.elements.map((p) => ({
+    id: p.id,
+    chance_of_playing_next_round: p.chance_of_playing_next_round,
+    news_added: p.news_added,
+    form: p.form,
+    points_per_game: p.points_per_game,
+    total_points: p.total_points,
+    minutes: p.minutes,
+    starts: p.starts,
+    goals_scored: p.goals_scored,
+    assists: p.assists,
+    expected_goal_involvements_per_90: p.expected_goal_involvements_per_90,
+    expected_goals_conceded_per_90: p.expected_goals_conceded_per_90,
+    defensive_contribution_per_90: p.defensive_contribution_per_90,
+    penalties_order: p.penalties_order,
+    corners_and_indirect_freekicks_order: p.corners_and_indirect_freekicks_order,
+    direct_freekicks_order: p.direct_freekicks_order,
+  }));
 }
 
 export async function live(gw: number): Promise<LiveGameweekData> {

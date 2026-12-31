@@ -18,6 +18,8 @@ export interface MidseasonPrize {
 
 export interface LeagueConfig {
   appTitle: string;
+  /** Who built the Telegram bot. It is grateful. */
+  botCreator: string;
   /** This season's mid-season prize, or null in a season without one. */
   midseasonPrize: MidseasonPrize | null;
   records: SeasonRecord[];
@@ -37,6 +39,7 @@ export interface LeagueConfig {
 
 export const leagueConfig: LeagueConfig = {
   appTitle: "FPL Companion for the Qitawrari League",
+  botCreator: "Tettemqe",
   midseasonPrize: { gameweek: 19, amountBirr: 10_000 },
   records: [
     {

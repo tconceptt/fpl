@@ -12,6 +12,8 @@ export const fplApiRoutes = {
     `https://fantasy.premierleague.com/api/event/${gameweekId}/live/`,
   fixtures: (gameweekId: string) =>
     `https://fantasy.premierleague.com/api/fixtures/?event=${gameweekId}`,
+  /** Every match of the season, played or not. */
+  allFixtures: "https://fantasy.premierleague.com/api/fixtures/",
   teamDetails: (teamId: string, gameweekId: string) =>
     `https://fantasy.premierleague.com/api/entry/${teamId}/event/${gameweekId}/picks/`,
   teamTransfers: (teamId: string) =>
