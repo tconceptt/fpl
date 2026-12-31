@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { costMicroUsd, resetAnthropic, WRITER_MODEL, ASK_MODEL, CHAT_MODEL } from "@/lib/ai";
 import { DAILY_LIMIT_PER_PERSON, recordSpend, takeAllowance, withinBudget } from "@/lib/ai-usage";
 import { getState, resetMemoryClaims } from "@/lib/bot-state";
-import { missingResults, plainText, recapStory, storyKey, unknownNumbers } from "@/services/ai-writer";
+import { missingResults, plainText, recapStory, storyKey, unknownNumbers, writeRoast } from "@/services/ai-writer";
+import type { RoastFacts } from "@/services/ai-facts";
 import type { RecapInput } from "@/services/recap";
 
 const input: RecapInput = {
@@ -126,6 +127,28 @@ describe("recapStory", () => {
   it("never writes about a gameweek still in play", async () => {
     expect(await recapStory({ ...input, provisional: true }, "recap", 5000)).toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("writeRoast", () => {
+  const facts = { manager: "Amy", seasonPoints: 500 } as RoastFacts;
+  const sent = (call: number) => JSON.parse(fetchMock.mock.calls[call][1].body as string);
+
+  it("uses its own voice and is told the earlier roasts of that manager only", async () => {
+    fetchMock.mockImplementation(async () => claudeSays("Amy, even your bench is embarrassed."));
+    expect(await writeRoast(901, facts, 5000)).toBe("Amy, even your bench is embarrassed.");
+    await writeRoast(901, facts, 5000);
+    await writeRoast(902, facts, 5000);
+    expect(sent(0).system).toMatch(/You write roasts/);
+    expect(sent(0).messages[0].content).not.toContain("even your bench");
+    expect(sent(1).messages[0].content).toContain("even your bench");
+    expect(sent(2).messages[0].content).not.toContain("even your bench");
+  });
+
+  it("still rejects a number that isn't in the facts", async () => {
+    fetchMock.mockImplementation(async () => claudeSays("Amy, 77 points of shame."));
+    expect(await writeRoast(903, facts, 5000)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

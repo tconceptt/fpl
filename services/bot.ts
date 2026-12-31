@@ -18,7 +18,7 @@ import { aiConfigured } from "@/lib/ai";
 import { takeAllowance } from "@/lib/ai-usage";
 import { answerQuestion, managersCalled } from "@/services/ai-ask";
 import { MAX_NAME_GUESSES } from "@/services/names";
-import { findManagers, loadPreviewFacts, loadSeasonFacts } from "@/services/ai-facts";
+import { findManagers, loadPreviewFacts, loadRoastFacts } from "@/services/ai-facts";
 import { recapStory, savedPreview, writePreview, writeRoast } from "@/services/ai-writer";
 import { getStatsData } from "@/app/stats/getStatData";
 import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap";
@@ -153,7 +153,7 @@ async function roast(arg: string | null, ctx: CommandContext): Promise<string> {
     chosen = snapshot.managers.filter((m) => m.entry === entry);
   }
 
-  const texts = await Promise.all(chosen.map(async (m) => writeRoast(await loadSeasonFacts(snapshot, m.entry), AI_TIMEOUT_MS)));
+  const texts = await Promise.all(chosen.map(async (m) => writeRoast(m.entry, await loadRoastFacts(snapshot, m.entry), AI_TIMEOUT_MS)));
   if (texts.every((t) => t === null)) return AI_FAILED;
   const roasts = texts.map((t, i) => t ?? `Nothing came to mind for ${chosen[i].player_name}. Try again in a minute.`);
   return formatAiReply([...(note ? [note] : []), ...roasts].join("\n\n"));

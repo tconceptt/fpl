@@ -15,6 +15,7 @@ import { leagueConfig, type SeasonRecord } from "@/config/league";
 import { formatEatDate, monthOf } from "@/lib/time";
 import { buildLivePointsMap, resolveProvisionalPicks } from "@/services/fpl-live";
 import { buildH2HTable, type H2HTableRow } from "@/services/h2h";
+import { buildCaptainFacts, loadCaptainWeeks } from "@/services/captains";
 import { fetchPicks, getLeagueSnapshot, type LeagueSnapshot, type ManagerSnapshot } from "@/services/league";
 import { leaders } from "@/services/midseason";
 import { computeManagersOfTheMonth } from "@/services/prizes";
@@ -551,3 +552,19 @@ export async function loadSeasonFacts(snapshot: LeagueSnapshot, entry: number): 
     records: leagueConfig.records,
   });
 }
+
+/** For `/roast`: the season facts, plus every captain so far instead of only the latest few. */
+export async function loadRoastFacts(snapshot: LeagueSnapshot, entry: number) {
+  const [season, weeks] = await Promise.all([loadSeasonFacts(snapshot, entry), loadCaptainWeeks(snapshot)]);
+  const captains = buildCaptainFacts(snapshot.managers, weeks, entry);
+  return {
+    ...season,
+    captainsThisSeason: {
+      note: captains.note,
+      managersCompared: captains.managers.length,
+      ...captains.managers.find((row) => "everyGameweek" in row),
+    },
+  };
+}
+
+export type RoastFacts = Awaited<ReturnType<typeof loadRoastFacts>>;
