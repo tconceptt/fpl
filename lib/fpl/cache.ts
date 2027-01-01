@@ -18,7 +18,7 @@
 
 import { Redis } from "@upstash/redis";
 import { cache as reactCache } from "react";
-import { oldCopies } from "@/lib/fpl/old-copies";
+import { TooSlowError, oldCopies, within } from "@/lib/fpl/old-copies";
 import { countCacheHit, countCacheMiss } from "@/lib/fpl/telemetry";
 import type { EventStatusRow } from "@/lib/fpl/types";
 import { ttlFor, type LiveState, type TtlKind, type TransfersTtlOptions } from "@/lib/fpl/ttl";
@@ -98,21 +98,6 @@ function memGet<T>(key: string): Envelope<T> | undefined {
 }
 
 // --- Old copies, for when FPL is down ---
-
-class TooSlowError extends Error {}
-
-/** `promise`, or a rejection after `ms`. The work itself carries on and may still fill the cache. */
-async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new TooSlowError(`No answer from FPL in ${ms} ms`)), ms);
-  });
-  try {
-    return await Promise.race([promise, timeout]);
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 /** A 404 is an answer, and Next's control-flow error isn't about FPL at all. */
 function meansFplIsDown(err: unknown): boolean {

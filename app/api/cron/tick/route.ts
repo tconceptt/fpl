@@ -222,7 +222,7 @@ export async function GET(request: Request) {
       let botTeam: BotTeamOutcome = "not-due";
       if (Date.now() - now.getTime() < TEAM_LATEST_START_MS) {
         try {
-          botTeam = await tickBotTeam(bootstrap.events, now, TEAM_AI_MS);
+          botTeam = await tickBotTeam(bootstrap, now, TEAM_AI_MS);
         } catch (error) {
           console.error("The bot's own team failed:", error);
           botTeam = "failed";

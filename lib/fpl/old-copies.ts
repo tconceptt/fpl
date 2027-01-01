@@ -37,3 +37,18 @@ export function dataAsOf(): Date | null {
   const oldest = storage.getStore()?.oldest ?? null;
   return oldest === null ? null : new Date(oldest);
 }
+
+export class TooSlowError extends Error {}
+
+/** `promise`, or a rejection after `ms`. The work itself carries on and may still fill the cache. */
+export async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TooSlowError(`No answer from FPL in ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

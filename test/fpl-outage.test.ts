@@ -19,12 +19,12 @@ vi.mock("@/lib/fpl/client", () => ({
 }));
 
 import * as client from "@/lib/fpl/client";
-import { resetMemoryClaims, setState } from "@/lib/bot-state";
+import { getState, resetMemoryClaims, setState } from "@/lib/bot-state";
 import { cached, cachedMany } from "@/lib/fpl/cache";
 import { dataAsOf, withOldCopies } from "@/lib/fpl/old-copies";
 import { dataAgeNote } from "@/services/ai-ask";
 import { handleBotCommand } from "@/services/bot";
-import { waitingBotTeam, type BotWeek } from "@/services/bot-team";
+import { getOwnTeam, tickBotTeam, type BotWeek } from "@/services/bot-team";
 
 const MINUTE = 60_000;
 const START = new Date("2026-09-03T12:00:00Z");
@@ -192,7 +192,27 @@ describe("the bot while FPL is down", () => {
     const opened = { ...bootstrap, events: bootstrap.events.map((e) => ({ ...e, is_current: e.id === 3, is_next: e.id === 4 })) };
     vi.setSystemTime(new Date("2026-09-04T19:00:00Z"));
     vi.mocked(client.bootstrap).mockResolvedValue(opened);
-    expect(await waitingBotTeam()).toBeNull();
+    const { scored, picks } = await getOwnTeam();
+    expect(scored?.gw).toBe(3);
+    expect(picks?.gw).toBe(3);
+  });
+
+  it("needs nothing from FPL for its own team, not even an old copy", async () => {
+    // The tick adds names and the deadline to a team saved without them.
+    await tickBotTeam(bootstrap, new Date(), 1_000);
+    const [saved] = (await getState<BotWeek[]>("team:2026"))!;
+    expect(saved.deadline).toBe(bootstrap.events.find((e) => e.id === 3)!.deadline_time);
+    expect(Object.keys(saved.players!)).toHaveLength(15);
+
+    fplGoesDown();
+    vi.setSystemTime(new Date("2026-10-20T12:00:00Z")); // long after every copy has gone
+    await setState("team:2026", [saved], 24 * 60 * 60);
+    const shown = await botteam();
+    expect(shown).toContain("My team for GW3");
+    expect(shown).toContain(`${bootstrap.elements[1].web_name} (C)`);
+    expect(shown).toContain("FPL is down right now, so I can't see the points.");
+    expect(shown).not.toContain("Unknown");
+    await expect(handleBotCommand({ command: "table", arg: null })).rejects.toThrow("503");
   });
 });
 

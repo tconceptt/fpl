@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetMemoryClaims } from "@/lib/bot-state";
-import type { BootstrapEvent, BootstrapPlayer, Fixture, LiveGameweekData } from "@/lib/fpl/types";
+import type { BootstrapPlayer, Fixture, LiveGameweekData } from "@/lib/fpl/types";
 import { buildLevelTable, carryOver, formatBotLineup, formatBotTeam, levelPlace, ordinal, resolveWeek, startedWeeks, toWeek, type BotTeamView, type BotWeek } from "@/services/bot-team";
 import {
   SQUAD_BUDGET,
@@ -213,12 +213,10 @@ describe("chips", () => {
 });
 
 describe("weeks", () => {
-  const events = [19, 20, 21].map((id) => ({ id, deadline_time: `2027-01-0${id - 18}T18:00:00Z` })) as BootstrapEvent[];
-
   it("keeps a team secret until its deadline", () => {
-    const week = firstWeek();
-    expect(startedWeeks([week], events, new Date("2027-01-01T17:59:59Z"))).toEqual([]);
-    expect(startedWeeks([week], events, new Date("2027-01-01T18:00:00Z"))).toEqual([week]);
+    const week = { ...firstWeek(), deadline: "2027-01-01T18:00:00Z" };
+    expect(startedWeeks([week], new Date("2027-01-01T17:59:59Z"))).toEqual([]);
+    expect(startedWeeks([week], new Date("2027-01-01T18:00:00Z"))).toEqual([week]);
   });
 
   it("plays the same team on when a week was missed, without the chip", () => {

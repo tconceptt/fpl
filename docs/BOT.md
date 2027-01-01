@@ -32,7 +32,8 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 FPL goes down for an hour or so after most deadlines, and some nights. The cache keeps the last copy of everything it fetched for a week past its normal lifetime, and the bot's replies fall back to it when FPL returns an error or takes more than five seconds (`withOldCopies` in `lib/fpl/old-copies.ts`, used by `handleBotCommand`).
 
 - Commands with figures end with a line saying FPL is down and when the data is from. Replies to `/ask` and chat mention it only when the answer depends on something that may have changed.
-- The bot's own team needs only the players' names from FPL. Between the deadline and FPL opening the gameweek, `/botteam` and questions about it show the picks without points.
+- The bot's own team needs nothing from FPL but its points: names, clubs and the deadline are saved with it. Without points, or before FPL opens the gameweek, `/botteam` and questions about it show the picks alone.
+- When the league can't be loaded at all, `/ask` and chat still answer small talk and questions about the bot's own team, and say FPL is down for anything else.
 - The tick and the website never use old copies, so no recap, award or final score can come from one. Nothing the bot works out from old data is saved.
 - Something FPL was never asked for in the past week still can't be answered.
 

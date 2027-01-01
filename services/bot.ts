@@ -9,7 +9,7 @@
 
 import * as client from "@/lib/fpl/client";
 import { cachedKind } from "@/lib/fpl/cache";
-import { dataAsOf, withOldCopies } from "@/lib/fpl/old-copies";
+import { dataAsOf, withOldCopies, within } from "@/lib/fpl/old-copies";
 import { escapeHtml, isGroupAdmin } from "@/lib/telegram";
 import { chipWindowsFromBootstrap } from "@/lib/chips";
 import { getH2HPage } from "@/services/h2h";
@@ -22,7 +22,7 @@ import { answerQuestion, managersCalled } from "@/services/ai-ask";
 import { MAX_NAME_GUESSES } from "@/services/names";
 import { loadPreviewFacts, loadRoastFacts } from "@/services/ai-facts";
 import { recapStory, savedPreview, writePreview, writeRoast } from "@/services/ai-writer";
-import { botTeamOrNull, formatBotLineup, formatBotTeam, getBotTeam, guestLine, hiddenBotTeam, waitingBotTeam } from "@/services/bot-team";
+import { botTeamOrNull, formatBotLineup, formatBotTeam, getOwnTeam, guestLine } from "@/services/bot-team";
 import { getStatsData } from "@/app/stats/getStatData";
 import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap";
 import { getSettlement } from "@/services/settled";
@@ -123,6 +123,8 @@ export function commandContext(message: IncomingMessage, botId: number | null): 
 
 const MAX_QUESTION = 500;
 const MAX_REPLIED_TO = 2000;
+/** How long a question waits for the league before it is answered without it. */
+const LEAGUE_TIMEOUT_MS = 10_000;
 /** Leaves room for FPL loading and the send inside the route's 60 seconds. */
 const AI_TIMEOUT_MS = 40_000;
 const AI_OFF = "The AI commands aren't switched on yet.";
@@ -200,9 +202,18 @@ async function ask(question: string | null, ctx: CommandContext, chat: boolean):
   const refused = await takeAllowance(ctx.from?.id ?? null);
   if (refused) return refused;
   const started = Date.now();
-  const [{ managers }, links] = await Promise.all([getLeagueSnapshot(), loadLinks()]);
+  const [league, links] = await Promise.all([
+    // Small talk and the bot's own team don't need it.
+    within(getLeagueSnapshot(), LEAGUE_TIMEOUT_MS).catch((error) => {
+      console.error("Answering without the league:", error);
+      return null;
+    }),
+    loadLinks(),
+  ]);
+  const managers = league?.managers ?? [];
   const answer = await answerQuestion(
     {
+      league,
       question: nameMentions(question, ctx.mentions, managers, links),
       previousAnswer: ctx.repliedTo,
       chat,
@@ -253,11 +264,12 @@ async function link(command: "iam" | "thisis", arg: string | null, ctx: CommandC
 
 /** `/botteam`: the bot's own team. A team that is picked but not yet locked in by the deadline stays secret. */
 async function botTeam(): Promise<string> {
-  const waiting = await waitingBotTeam();
-  if (waiting) return `${formatBotLineup(waiting)}\n\n<i>No points yet: FPL hasn't opened the gameweek.</i>`;
-  const [view, hidden] = await Promise.all([getLeagueSnapshot().then((s) => getBotTeam(s)), hiddenBotTeam()]);
+  const { picks, scored, fplFailed, hidden } = await getOwnTeam();
   const secret = hidden && `My GW${hidden.gw} team is picked. You'll see it after the deadline: ${hidden.deadline}.`;
-  if (view) return [formatBotTeam(view) + formatDataAge(dataAsOf()), ...(secret ? [secret] : [])].join("\n\n");
+  const team = scored
+    ? formatBotTeam(scored) + formatDataAge(dataAsOf())
+    : picks && `${formatBotLineup(picks)}\n\n<i>${fplFailed ? "FPL is down right now, so I can't see the points." : "No points yet: FPL hasn't opened the gameweek."}</i>`;
+  if (team) return [team, ...(secret ? [secret] : [])].join("\n\n");
   return secret ?? "Nothing to show yet. My team appears here once FPL opens the gameweek.";
 }
 

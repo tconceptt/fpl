@@ -6,7 +6,8 @@
  *
  * In the hour before each deadline the tick works out the best legal plans
  * (services/bot-team-plan.ts), Claude picks one and says why, and the team is
- * saved. Nobody sees it until the deadline has passed. If Claude can't
+ * saved, complete with names and deadline, so showing it needs nothing from
+ * FPL but the points. Nobody sees it until the deadline has passed. If Claude can't
  * answer, the plan with the best figures is used; if every tick is missed,
  * last week's team plays on, as it would on FPL.
  */
@@ -19,6 +20,7 @@ import { claimOnce, getState, releaseClaim, setState } from "@/lib/bot-state";
 import { chipLabel, chipStatus, chipWindowsFromBootstrap } from "@/lib/chips";
 import * as client from "@/lib/fpl/client";
 import { cached, cachedKind } from "@/lib/fpl/cache";
+import { within } from "@/lib/fpl/old-copies";
 import type { BootstrapData, BootstrapEvent, BootstrapPlayer, Fixture, LiveGameweekData, PlayerMatchStats, TeamDetails, TeamPick } from "@/lib/fpl/types";
 import { escapeHtml, sendMessage } from "@/lib/telegram";
 import { formatEatDate } from "@/lib/time";
@@ -50,8 +52,19 @@ import type { GuestStanding } from "@/types/league";
 
 // --- What is saved ---
 
+interface SavedPlayer {
+  name: string;
+  /** FPL's element type: 1 goalkeeper to 4 forward. */
+  type: number;
+  club: string;
+}
+
 export interface BotWeek {
   gw: number;
+  /** When the team stops being secret. This and `players` are added when it is saved. */
+  deadline?: string;
+  /** Everyone in `picks` and `transfers`, by id. */
+  players?: Record<string, SavedPlayer>;
   chip: string | null;
   /** The team that plays, in FPL's pick order. */
   picks: TeamPick[];
@@ -80,30 +93,50 @@ const REVEAL_WINDOW_MS = 12 * 60 * 60 * 1000;
 const DECIDE_LOCK_TTL = 2 * 60;
 const REVEAL_CLAIM_TTL = 7 * 24 * 60 * 60;
 const MAX_TOKENS = 8000;
+/** How long a reply about the team waits for its points. */
+const POINTS_TIMEOUT_MS = 8_000;
 
-/** One document per season, named by the year it starts in. */
-function teamKey(events: Pick<BootstrapEvent, "deadline_time">[]): string {
-  return `team:${new Date(events[0].deadline_time).getUTCFullYear()}`;
+/** One document per season, named by the year it starts in. FPL starts a new season in July. */
+function teamKey(now: Date): string {
+  return `team:${now.getUTCFullYear() - (now.getUTCMonth() < 6 ? 1 : 0)}`;
 }
 
-async function loadWeeks(events: BootstrapEvent[]): Promise<BotWeek[]> {
-  return (await getState<BotWeek[]>(teamKey(events))) ?? [];
+const loadBootstrap = () => cachedKind("bootstrap", "bootstrap", () => client.bootstrap());
+
+const deadlineIn = (bootstrap: BootstrapData, gw: number) => bootstrap.events.find((e) => e.id === gw)?.deadline_time;
+
+/** A week with everything needed to show it later without FPL. */
+function complete(week: BotWeek, bootstrap: BootstrapData): BotWeek {
+  const ids = new Set([...week.picks.map((p) => p.element), ...week.transfers.flatMap((t) => [t.in, t.out])]);
+  const clubs = new Map(bootstrap.teams.map((t) => [t.id, t.short_name]));
+  const players = bootstrap.elements.filter((p) => ids.has(p.id)).map((p) => [p.id, { name: p.web_name, type: p.element_type, club: clubs.get(p.team) ?? "" }]);
+  return { ...week, deadline: deadlineIn(bootstrap, week.gw), players: { ...week.players, ...Object.fromEntries(players) } };
+}
+
+async function readWeeks(now: Date): Promise<BotWeek[]> {
+  return (await getState<BotWeek[]>(teamKey(now))) ?? [];
+}
+
+/** Every saved week. Asks FPL only about weeks saved before names and deadlines were kept. */
+async function loadWeeks(now: Date): Promise<BotWeek[]> {
+  const weeks = await readWeeks(now);
+  if (weeks.every((w) => w.deadline && w.players)) return weeks;
+  const bootstrap = await loadBootstrap();
+  return weeks.map((w) => complete(w, bootstrap));
 }
 
 /** Add or replace weeks, keeping the rest as they are in Redis now. */
-async function saveWeeks(events: BootstrapEvent[], changed: BotWeek[]): Promise<BotWeek[]> {
-  const byGw = new Map((await loadWeeks(events)).map((w) => [w.gw, w]));
+async function saveWeeks(bootstrap: BootstrapData, changed: BotWeek[], now: Date): Promise<BotWeek[]> {
+  const byGw = new Map((await readWeeks(now)).map((w) => [w.gw, w]));
   for (const w of changed) byGw.set(w.gw, w);
-  const weeks = [...byGw.values()].sort((a, b) => a.gw - b.gw);
-  await setState(teamKey(events), weeks, STATE_TTL);
+  const weeks = [...byGw.values()].sort((a, b) => a.gw - b.gw).map((w) => complete(w, bootstrap));
+  await setState(teamKey(now), weeks, STATE_TTL);
   return weeks;
 }
 
-const deadlineOf = (events: BootstrapEvent[], gw: number) => Date.parse(events.find((e) => e.id === gw)?.deadline_time ?? "");
-
 /** Weeks whose deadline has passed. The others are secret. */
-export function startedWeeks(weeks: BotWeek[], events: BootstrapEvent[], now: Date): BotWeek[] {
-  return weeks.filter((w) => deadlineOf(events, w.gw) <= now.getTime());
+export function startedWeeks(weeks: BotWeek[], now: Date): BotWeek[] {
+  return weeks.filter((w) => Date.parse(w.deadline ?? "") <= now.getTime());
 }
 
 /** The same team again for every gameweek up to `gw` that has none, as FPL does when a manager does nothing. */
@@ -329,7 +362,7 @@ export async function decideBotTeam(now: Date, timeoutMs: number, start = false)
   const next = bootstrap.events.find((e) => e.is_next);
   if (!next || Date.parse(next.deadline_time) <= now.getTime()) return null;
   const gw = next.id;
-  let weeks = await loadWeeks(bootstrap.events);
+  let weeks = await readWeeks(now);
   if (weeks.length === 0 && !start) return null;
   const existing = weeks.find((w) => w.gw === gw);
   if (existing && !existing.early) return existing;
@@ -365,7 +398,7 @@ export async function decideBotTeam(now: Date, timeoutMs: number, start = false)
 
   // The work above takes a while; a team saved after the deadline would be cheating.
   if (Date.now() >= Date.parse(next.deadline_time)) return null;
-  await saveWeeks(bootstrap.events, [...weeks.filter((w) => w.gw < gw), week]);
+  await saveWeeks(bootstrap, [...weeks.filter((w) => w.gw < gw), week], now);
   return week;
 }
 
@@ -426,6 +459,8 @@ export interface BotTeamRow {
   points: number;
 }
 
+type LineupPlayer = Pick<PlayerBreakdown, "id" | "position" | "elementType" | "clubShortName" | "isCaptain" | "isViceCaptain"> & { name: string };
+
 /** What the bot picked for a gameweek. */
 export interface BotLineup {
   teamName: string;
@@ -437,10 +472,11 @@ export interface BotLineup {
   transfers: Array<{ in: string; out: string }>;
   predicted: number | null;
   reason: string | null;
-  players: Array<PlayerBreakdown & { name: string; ownership: number }>;
+  players: LineupPlayer[];
 }
 
 export interface BotTeamView extends BotLineup {
+  players: Array<PlayerBreakdown & { name: string; ownership: number }>;
   /** The first gameweek the bot played. */
   since: number;
   /** This gameweek, before and after the hit. */
@@ -464,44 +500,70 @@ async function scoreInputs(gw: number): Promise<{ live: LiveGameweekData; fixtur
   return { live, fixtures };
 }
 
-function toLineup(week: BotWeek, details: TeamDetails, live: LiveGameweekData, fixtures: Fixture[], bootstrap: BootstrapData): BotLineup {
-  const players = new Map(bootstrap.elements.map((p) => [p.id, p]));
-  const name = (id: number) => players.get(id)?.web_name ?? "Unknown";
-  const captain = details.picks.find((p) => p.multiplier >= 2) ?? details.picks.find((p) => p.is_captain);
+/** The team as it was picked, from what is saved alone. */
+function toLineup(week: BotWeek): BotLineup {
+  const saved = (id: number) => week.players?.[id] ?? { name: "Unknown", type: 0, club: "" };
+  const captain = week.picks.find((p) => p.is_captain);
   return {
     teamName: leagueConfig.botTeam.name,
     managerName: leagueConfig.botTeam.manager,
     gw: week.gw,
     chip: week.chip,
     hit: week.hit,
-    captain: captain ? name(captain.element) : null,
-    transfers: week.transfers.map((t) => ({ in: name(t.in), out: name(t.out) })),
+    captain: captain ? saved(captain.element).name : null,
+    transfers: week.transfers.map((t) => ({ in: saved(t.in).name, out: saved(t.out).name })),
     predicted: week.predicted,
     reason: week.reason,
-    players: buildTeamBreakdown(details, live, fixtures, players, new Map(bootstrap.teams.map((t) => [t.id, t]))).map((p) => ({
-      ...p,
-      name: name(p.id),
-      ownership: Number.parseFloat(players.get(p.id)?.selected_by_percent ?? "0") || 0,
+    players: week.picks.map((p) => ({
+      id: p.element,
+      name: saved(p.element).name,
+      elementType: saved(p.element).type,
+      clubShortName: saved(p.element).club,
+      position: p.position,
+      isCaptain: p.is_captain,
+      isViceCaptain: p.is_vice_captain,
     })),
   };
 }
 
-/**
- * The team for a gameweek whose deadline has passed but which FPL hasn't
- * opened yet, or null. FPL is usually down for that hour or so, and the team
- * is ours: only the players' names come from FPL.
- */
-export async function waitingBotTeam(now: Date = new Date()): Promise<BotLineup | null> {
-  const bootstrap = await cachedKind("bootstrap", "bootstrap", () => client.bootstrap());
-  const week = startedWeeks(await loadWeeks(bootstrap.events), bootstrap.events, now).at(-1);
-  const opened = bootstrap.events.find((e) => e.is_current)?.id ?? 0;
-  return week && week.gw > opened ? toLineup(week, asDetails(week), { elements: [] }, [], bootstrap) : null;
+export interface OwnTeam {
+  /** The picks of the latest gameweek whose deadline has passed, or of the one asked for. */
+  picks: BotLineup | null;
+  /** The same with points, unless FPL is down or hasn't opened the gameweek. */
+  scored: BotTeamView | null;
+  /** True when the points are missing because FPL didn't answer. */
+  fplFailed: boolean;
+  hidden: { gw: number; deadline: string } | null;
+}
+
+/** The bot's team for a reply about it. Only the points come from FPL, and the reply can do without them. */
+export async function getOwnTeam(gw?: number, now: Date = new Date()): Promise<OwnTeam> {
+  const weeks = await loadWeeks(now);
+  const started = startedWeeks(weeks, now);
+  const week = gw === undefined ? started.at(-1) : started.find((w) => w.gw === gw);
+  const hidden = hiddenWeek(weeks, now);
+  if (!week) return { picks: null, scored: null, fplFailed: false, hidden };
+
+  const load = async () => {
+    const current = await getLeagueSnapshot();
+    if (week.gw > current.currentGameweek) return null;
+    return getBotTeam(week.gw === current.currentGameweek ? current : await getLeagueSnapshot(week.gw), now);
+  };
+  let scored: BotTeamView | null = null;
+  let fplFailed = false;
+  try {
+    scored = await within(load(), POINTS_TIMEOUT_MS);
+  } catch (error) {
+    console.error("No points for the bot's own team:", error);
+    fplFailed = true;
+  }
+  return { picks: toLineup(week), scored, fplFailed, hidden };
 }
 
 /** The bot's team in the snapshot's gameweek, or null when it has none there yet. */
 export async function getBotTeam(snapshot: LeagueSnapshot, now: Date = new Date()): Promise<BotTeamView | null> {
-  const bootstrap = await cachedKind("bootstrap", "bootstrap", () => client.bootstrap());
-  const weeks = startedWeeks(await loadWeeks(bootstrap.events), bootstrap.events, now).filter((w) => w.gw <= snapshot.selectedGameweek);
+  const [bootstrap, saved] = await Promise.all([loadBootstrap(), loadWeeks(now)]);
+  const weeks = startedWeeks(saved, now).filter((w) => w.gw <= snapshot.selectedGameweek);
   const week = weeks.find((w) => w.gw === snapshot.selectedGameweek);
   if (!week) return null;
 
@@ -521,9 +583,18 @@ export async function getBotTeam(snapshot: LeagueSnapshot, now: Date = new Date(
   const netPoints = points - week.hit;
   const total = weeks.reduce((sum, w) => sum + (gross.get(w.gw) ?? 0) - w.hit, 0);
   const since = weeks[0].gw;
+  const name = (id: number) => players.get(id)?.web_name ?? "Unknown";
+  // The vice-captain, once the captain is known not to have played.
+  const captain = details.picks.find((p) => p.multiplier >= 2);
 
   return {
-    ...toLineup(week, details, live, fixtures, bootstrap),
+    ...toLineup(week),
+    ...(captain ? { captain: name(captain.element) } : {}),
+    players: buildTeamBreakdown(details, live, fixtures, players, new Map(bootstrap.teams.map((t) => [t.id, t]))).map((p) => ({
+      ...p,
+      name: name(p.id),
+      ownership: Number.parseFloat(players.get(p.id)?.selected_by_percent ?? "0") || 0,
+    })),
     since,
     points,
     netPoints,
@@ -558,11 +629,14 @@ export async function botTeamOrNull(snapshot: LeagueSnapshot): Promise<BotTeamVi
   }
 }
 
+function hiddenWeek(weeks: BotWeek[], now: Date): OwnTeam["hidden"] {
+  const week = weeks.find((w) => Date.parse(w.deadline ?? "") > now.getTime());
+  return week ? { gw: week.gw, deadline: formatEatDate(new Date(week.deadline!)) } : null;
+}
+
 /** The gameweek whose team is picked but still secret, if any, and when it is shown. */
-export async function hiddenBotTeam(now: Date = new Date()): Promise<{ gw: number; deadline: string } | null> {
-  const bootstrap = await cachedKind("bootstrap", "bootstrap", () => client.bootstrap());
-  const week = (await loadWeeks(bootstrap.events)).find((w) => deadlineOf(bootstrap.events, w.gw) > now.getTime());
-  return week ? { gw: week.gw, deadline: formatEatDate(new Date(deadlineOf(bootstrap.events, week.gw))) } : null;
+export async function hiddenBotTeam(now: Date = new Date()): Promise<OwnTeam["hidden"]> {
+  return hiddenWeek(await loadWeeks(now), now);
 }
 
 /** What the league table shows of the bot's team. */
@@ -590,7 +664,7 @@ export function guestLine(view: BotTeamView): string {
   return `🤖 ${view.teamName} (guest): ${view.netPoints} pts, ahead of ${view.beat} of ${view.managers} managers`;
 }
 
-const LINES: Array<[string, (p: BotLineup["players"][number]) => boolean]> = [
+const LINES: Array<[string, (p: LineupPlayer) => boolean]> = [
   ["GK", (p) => p.position <= 11 && p.elementType === 1],
   ["DEF", (p) => p.position <= 11 && p.elementType === 2],
   ["MID", (p) => p.position <= 11 && p.elementType === 3],
@@ -599,14 +673,13 @@ const LINES: Array<[string, (p: BotLineup["players"][number]) => boolean]> = [
 ];
 
 /** Chip, players, transfers and reason: what both messages about the team show. */
-function lineupParts(view: BotLineup, withPoints: boolean): string[] {
+function lineupParts<P extends LineupPlayer>(view: BotLineup, players: P[], points: (p: P) => string): string[] {
   const e = escapeHtml;
-  const player = (p: BotLineup["players"][number]) =>
-    `${e(p.name)}${p.isCaptain ? " (C)" : p.isViceCaptain ? " (V)" : ""}${withPoints ? ` ${p.multiplier > 0 ? p.total : p.rawTotal}` : ""}`;
+  const player = (p: P) => `${e(p.name)}${p.isCaptain ? " (C)" : p.isViceCaptain ? " (V)" : ""}${points(p)}`;
   const moves = [...view.transfers.map((t) => `${e(t.out)} → ${e(t.in)}`), ...(view.hit > 0 ? [`Hit: −${view.hit}`] : [])];
   return [
     ...(view.chip ? [`Chip: <b>${e(chipLabel(view.chip))}</b>`] : []),
-    LINES.map(([label, belongs]) => `<b>${label}</b> ${view.players.filter((p) => belongs(p)).map(player).join(", ")}`).join("\n"),
+    LINES.map(([label, belongs]) => `<b>${label}</b> ${players.filter((p) => belongs(p)).map(player).join(", ")}`).join("\n"),
     ...(view.transfers.length > 0 ? [moves.join("\n")] : []),
     ...(view.reason ? [e(view.reason)] : []),
   ];
@@ -616,7 +689,7 @@ function lineupParts(view: BotLineup, withPoints: boolean): string[] {
 export function formatBotTeam(view: BotTeamView): string {
   return [
     `🤖 <b>${escapeHtml(view.teamName)}</b> — GW${view.gw}: ${view.netPoints} pts${view.playersToStart > 0 ? ` (${view.playersToStart} still to play)` : ""}`,
-    ...lineupParts(view, true),
+    ...lineupParts(view, view.players, (p) => ` ${p.multiplier > 0 ? p.total : p.rawTotal}`),
     `Ahead of ${view.beat} of ${view.managers} managers this week. Since GW${view.since}: ${view.total} pts, ${ordinal(levelPlace(view.levelTable))} of ${view.levelTable.length}.`,
   ].join("\n\n");
 }
@@ -625,7 +698,7 @@ export function formatBotTeam(view: BotTeamView): string {
 export function formatBotLineup(view: BotLineup): string {
   return [
     `🤖 <b>My team for GW${view.gw}</b> — ${escapeHtml(view.teamName)}`,
-    ...lineupParts(view, false),
+    ...lineupParts(view, view.players, () => ""),
     ...(view.predicted !== null ? [`<i>Predicted: ${view.predicted} pts</i>`] : []),
   ].join("\n\n");
 }
@@ -635,9 +708,12 @@ export function formatBotLineup(view: BotLineup): string {
 export type BotTeamOutcome = "picked" | "revealed" | "not-due" | "failed";
 
 /** Everything the bot's team needs from a tick: pick it before the deadline, show it after, and keep final scores. */
-export async function tickBotTeam(events: BootstrapEvent[], now: Date, timeoutMs: number): Promise<BotTeamOutcome> {
-  let weeks = await loadWeeks(events);
+export async function tickBotTeam(bootstrap: BootstrapData, now: Date, timeoutMs: number): Promise<BotTeamOutcome> {
+  const { events } = bootstrap;
+  let weeks = await readWeeks(now);
   if (weeks.length === 0) return "not-due";
+  // Weeks saved before names and deadlines were kept, and deadlines FPL has moved.
+  if (weeks.some((w) => !w.players || w.deadline !== deadlineIn(bootstrap, w.gw))) weeks = await saveWeeks(bootstrap, [], now);
 
   const next = events.find((e) => e.is_next);
   const untilDeadline = next ? Date.parse(next.deadline_time) - now.getTime() : -1;
@@ -656,11 +732,11 @@ export async function tickBotTeam(events: BootstrapEvent[], now: Date, timeoutMs
   const latest = passed[passed.length - 1];
   if (!latest) return "not-due";
   const missed = carryOver(weeks, latest.id, now);
-  if (missed.length > 0) weeks = await saveWeeks(events, missed);
+  if (missed.length > 0) weeks = await saveWeeks(bootstrap, missed, now);
 
   const toFinalise = weeks.filter((w) => w.finalPoints === undefined && events.find((e) => e.id === w.gw)?.data_checked);
   if (toFinalise.length > 0) {
-    const players = new Map((await cachedKind("bootstrap", "bootstrap", () => client.bootstrap())).elements.map((p) => [p.id, p]));
+    const players = new Map(bootstrap.elements.map((p) => [p.id, p]));
     const done = await Promise.all(
       toFinalise.map(async (w) => {
         // Straight from FPL: a cached copy may predate its last corrections.
@@ -668,7 +744,7 @@ export async function tickBotTeam(events: BootstrapEvent[], now: Date, timeoutMs
         return { ...w, finalPoints: sumPicks(resolveWeek(w, live, fixtures, players).picks, buildLivePointsMap(live)) };
       })
     );
-    weeks = await saveWeeks(events, done);
+    weeks = await saveWeeks(bootstrap, done, now);
   }
 
   const sinceDeadline = now.getTime() - Date.parse(latest.deadline_time);
