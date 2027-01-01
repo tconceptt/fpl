@@ -5,7 +5,7 @@ import type { BootstrapPlayer, PlayerSeasonStats, SeasonFixture } from "@/lib/fp
 
 const teams = ["Reds", "Blues", "Greens", "Whites"].map((name, i) => ({ id: i + 1, name, short_name: name.slice(0, 3).toUpperCase(), code: i }));
 const match = (event: number | null, h: number, a: number, score: [number, number] | null = null, difficulty: [number, number] = [2, 4]): SeasonFixture => ({
-  event, kickoff_time: "2027-01-01T20:00:00Z", finished: score !== null, team_h: h, team_a: a,
+  id: 0, event, kickoff_time: "2027-01-01T20:00:00Z", finished: score !== null, team_h: h, team_a: a,
   team_h_score: score?.[0] ?? null, team_a_score: score?.[1] ?? null, team_h_difficulty: difficulty[0], team_a_difficulty: difficulty[1],
 });
 

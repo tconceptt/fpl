@@ -26,6 +26,7 @@ import type {
   H2HStandings,
   LeagueStandings,
   LiveGameweekData,
+  PlayerMatchStats,
   PlayerSeasonStats,
   SeasonFixture,
   SlimBootstrap,
@@ -299,6 +300,7 @@ export async function fixtures(gw: number): Promise<Fixture[]> {
 export async function allFixtures(): Promise<SeasonFixture[]> {
   const raw = await fetchJson<SeasonFixture[]>(fplApiRoutes.allFixtures);
   return raw.map((f) => ({
+    id: f.id,
     event: f.event,
     kickoff_time: f.kickoff_time,
     finished: f.finished,
@@ -336,6 +338,34 @@ export async function playerStats(): Promise<PlayerSeasonStats[]> {
 export async function live(gw: number): Promise<LiveGameweekData> {
   const raw = await fetchJson<RawLiveGameweekData>(fplApiRoutes.liveStandings(String(gw)));
   return slimLive(raw);
+}
+
+/** Everyone who played in a gameweek, with the numbers behind their points. */
+export async function matchStats(gw: number): Promise<Array<[number, PlayerMatchStats]>> {
+  const raw = await fetchJson<RawLiveGameweekData>(fplApiRoutes.liveStandings(String(gw)));
+  return raw.elements.flatMap((el): Array<[number, PlayerMatchStats]> => {
+    const n = (key: string) => Number(el.stats[key]) || 0;
+    if (el.stats.minutes === 0) return [];
+    return [
+      [
+        el.id,
+        {
+          fixtures: (el.explain ?? []).map((e) => e.fixture),
+          minutes: el.stats.minutes,
+          starts: n("starts"),
+          goals: n("goals_scored"),
+          assists: n("assists"),
+          xG: n("expected_goals"),
+          xA: n("expected_assists"),
+          saves: n("saves"),
+          bonus: el.stats.bonus,
+          yellows: n("yellow_cards"),
+          reds: n("red_cards"),
+          defensive: n("defensive_contribution"),
+        },
+      ],
+    ];
+  });
 }
 
 export async function picks(entry: number, gw: number): Promise<TeamDetails> {

@@ -78,6 +78,7 @@ export interface Fixture {
 
 /** A match in the season-long list, played or still to come. */
 export interface SeasonFixture {
+  id: number;
   /** Null while a postponed match has no gameweek. */
   event: number | null;
   kickoff_time: string | null;
@@ -117,6 +118,24 @@ export interface LivePlayerStats {
   bps: number;
   /** Gameweek points as scored by FPL, with provisional bonus included. */
   total_points: number;
+}
+
+/** One player's match stats in one gameweek, for the bot's own forecasts (services/underlying.ts). */
+export interface PlayerMatchStats {
+  /** The matches he played in: two in a double gameweek. */
+  fixtures: number[];
+  minutes: number;
+  starts: number;
+  goals: number;
+  assists: number;
+  xG: number;
+  xA: number;
+  saves: number;
+  bonus: number;
+  yellows: number;
+  reds: number;
+  /** Tackles, clearances, blocks, interceptions and, for midfielders and forwards, recoveries. */
+  defensive: number;
 }
 
 export interface LiveExplainStat {

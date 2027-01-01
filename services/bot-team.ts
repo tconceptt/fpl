@@ -18,11 +18,11 @@ import { recordSpend, withinBudget } from "@/lib/ai-usage";
 import { claimOnce, getState, releaseClaim, setState } from "@/lib/bot-state";
 import { chipLabel, chipStatus, chipWindowsFromBootstrap } from "@/lib/chips";
 import * as client from "@/lib/fpl/client";
-import { cachedKind } from "@/lib/fpl/cache";
-import type { BootstrapData, BootstrapEvent, BootstrapPlayer, Fixture, LiveGameweekData, TeamDetails, TeamPick } from "@/lib/fpl/types";
+import { cached, cachedKind } from "@/lib/fpl/cache";
+import type { BootstrapData, BootstrapEvent, BootstrapPlayer, Fixture, LiveGameweekData, PlayerMatchStats, TeamDetails, TeamPick } from "@/lib/fpl/types";
 import { escapeHtml, sendMessage } from "@/lib/telegram";
 import { formatEatDate } from "@/lib/time";
-import { buildClubRuns, describe, loadOutlooks, loadSeasonFixtures, type Outlook } from "@/services/advice";
+import { describe, loadOutlooks, loadSeasonFixtures, type Outlook } from "@/services/advice";
 import { plainText, unknownNumbers } from "@/services/ai-writer";
 import {
   SQUAD_BUDGET,
@@ -44,6 +44,7 @@ import {
   type Plan,
 } from "@/services/bot-team-plan";
 import { buildLivePointsMap, buildTeamBreakdown, countPlayersToStart, resolveProvisionalPicks, sumPicks, type PlayerBreakdown } from "@/services/fpl-live";
+import { forecastPlayers } from "@/services/underlying";
 import { getLeagueSnapshot, type LeagueSnapshot } from "@/services/league";
 import type { GuestStanding } from "@/types/league";
 
@@ -72,6 +73,7 @@ export interface BotWeek {
 }
 
 const STATE_TTL = 300 * 24 * 60 * 60;
+const MATCH_STATS_TTL = 7 * 24 * 60 * 60;
 const DECIDE_WINDOW_MS = 60 * 60 * 1000;
 /** A reveal missed by more than this is dropped rather than posted late. */
 const REVEAL_WINDOW_MS = 12 * 60 * 60 * 1000;
@@ -237,7 +239,7 @@ function pairUp(plan: Plan): BotWeek["transfers"] {
 
 const SYSTEM = `You manage ${leagueConfig.botTeam.name}, your own Fantasy Premier League team, as a guest in a mini-league of friends. You are their Telegram bot, and you want to beat them.
 
-You get a few legal plans for the coming gameweek, each already worked out and rated. The rating adds up predicted points over the next four gameweeks, later ones counting less, minus any points hit. Ratings within about 1 of each other are as good as equal: choose between those on what the figures miss, such as a doubt over fitness, a low chance of starting, the run of fixtures, or a player few rivals own. Otherwise take the best-rated plan. Then choose the captain from that plan's captainOptions.
+You get a few legal plans for the coming gameweek, each already worked out and rated. The rating adds up predicted points over the next six gameweeks, later ones counting less, minus any points hit. Ratings within about 1 of each other are as good as equal: choose between those on what the figures miss, such as a doubt over fitness, a low chance of starting, the run of fixtures, or a player few rivals own. Otherwise take the best-rated plan. Then choose the captain from that plan's captainOptions.
 
 In "reason", tell the group in the first person why you went this way: one to three short, plain sentences, at most 45 words. Name the decision that mattered most. Dry confidence is welcome; no "like a..." comparisons, no emoji, no markdown. Use only figures that are in the facts, and call predictions predictions. Don't mention plans, ratings or options: they only see the team.`;
 
@@ -314,6 +316,13 @@ async function choose(gw: number, deadline: string, plans: Plan[], outlooks: Map
   }
 }
 
+/** Match stats for every finished gameweek. They hardly change afterwards, so they are kept a week. */
+async function loadMatchStats(events: BootstrapEvent[]): Promise<Map<number, Map<number, PlayerMatchStats>>> {
+  const finished = events.filter((e) => e.finished).map((e) => e.id);
+  const loaded = await Promise.all(finished.map((gw) => cached(`match-stats:${gw}`, MATCH_STATS_TTL, () => client.matchStats(gw))));
+  return new Map(finished.map((gw, i) => [gw, new Map(loaded[i])]));
+}
+
 /** Pick and save the team for the next deadline. With `start` it may be the bot's first one. */
 export async function decideBotTeam(now: Date, timeoutMs: number, start = false): Promise<BotWeek | null> {
   const bootstrap = await cachedKind("bootstrap", "bootstrap", () => client.bootstrap());
@@ -322,16 +331,24 @@ export async function decideBotTeam(now: Date, timeoutMs: number, start = false)
   const gw = next.id;
   let weeks = await loadWeeks(bootstrap.events);
   if (weeks.length === 0 && !start) return null;
+  const existing = weeks.find((w) => w.gw === gw);
+  if (existing && !existing.early) return existing;
 
   const [outlooks, fixtures] = await Promise.all([loadOutlooks(await getLeagueSnapshot()), loadSeasonFixtures()]);
   if (!outlooks || outlooks.gameweek !== gw) return null;
   // Without predictions every player looks worthless. Try again on the next tick.
   if (outlooks.sourcesAvailable.length === 0) throw new Error(`No predictions for GW${gw} yet`);
-  const pool = toCandidates(outlooks.players, buildClubRuns(outlooks.teams, fixtures, gw, WEEK_WEIGHTS.length), gw);
+  const startChances = new Map(outlooks.players.map((o) => [o.id, o.predicted?.startChance ?? null]));
+  const forecasts = forecastPlayers({
+    players: bootstrap.elements,
+    stats: await loadMatchStats(bootstrap.events),
+    fixtures,
+    nextGameweek: gw,
+    weeks: WEEK_WEIGHTS.length,
+    startChance: (id) => startChances.get(id) ?? null,
+  });
+  const pool = toCandidates(outlooks.players, forecasts.players, forecasts.weaker);
   const byId = new Map(pool.map((p) => [p.id, p]));
-
-  const existing = weeks.find((w) => w.gw === gw);
-  if (existing && !existing.early) return existing;
 
   let week: BotWeek;
   if (existing) {

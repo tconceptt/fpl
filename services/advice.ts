@@ -324,7 +324,7 @@ export interface Outlooks {
 }
 
 export function loadSeasonFixtures(): Promise<SeasonFixture[]> {
-  return cached("fixtures:season", SEASON_FIXTURES_TTL, () => client.allFixtures());
+  return cached("fixtures:season:v2", SEASON_FIXTURES_TTL, () => client.allFixtures());
 }
 
 /** Everyone's fifteen as they stand for the next deadline: a Free Hit team goes back to the one before it. */

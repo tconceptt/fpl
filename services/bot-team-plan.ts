@@ -3,27 +3,29 @@
  * few gameweeks, the best squad money can buy, and the best legal transfers.
  * Pure functions; services/bot-team.ts loads, saves and scores.
  *
- * The next gameweek uses predicted points (services/predictions.ts). There
- * are no predictions after that, so later weeks are a rough estimate from
- * that prediction, points per match and fixture difficulty, and count less.
+ * The next gameweek is mostly published predictions (services/predictions.ts),
+ * which know the team news. They stop there, so later weeks are the app's own
+ * forecast from underlying numbers (services/underlying.ts), and count less.
  *
  * Money is in tenths of a million, as in the FPL API.
  */
 
-import type { ClubRun, Outlook, Position } from "@/services/advice";
+import type { Outlook, Position } from "@/services/advice";
 import type { ChipWindow } from "@/lib/chips";
 
 /** Gameweeks looked at, and how much each counts. */
-export const WEEK_WEIGHTS = [1, 0.7, 0.5, 0.35];
+export const WEEK_WEIGHTS = [1, 0.85, 0.72, 0.61, 0.52, 0.44];
 export const SQUAD_BUDGET = 1000;
 const MAX_PER_CLUB = 3;
+/** The bot's own rule: cheap players from a struggling club look like value one by one, and sink together. */
+const MAX_PER_WEAKER_CLUB = 1;
 const MAX_FREE_TRANSFERS = 5;
 const HIT = 4;
 /** A bench player scores only when a starter doesn't play; the spare goalkeeper hardly ever. */
 const BENCH_SHARE = 0.12;
 const SPARE_KEEPER_SHARE = 0.03;
 /** What keeping a free transfer for later is worth, so the bot doesn't churn for a fraction of a point. */
-const SAVED_TRANSFER_VALUE = 1;
+const SAVED_TRANSFER_VALUE = 1.5;
 
 const TYPES: Record<Position, number> = { goalkeeper: 0, defender: 1, midfielder: 2, forward: 3 };
 const SQUAD_SHAPE = [2, 5, 5, 3];
@@ -36,6 +38,8 @@ export interface Candidate {
   price: number;
   /** Expected points in each of the weeks in WEEK_WEIGHTS. */
   weeks: number[];
+  /** From a club in the bottom half on underlying numbers: the bot buys only one. */
+  weaker?: boolean;
   /** Can't play the next gameweek: injured, suspended or gone. */
   out: boolean;
 }
@@ -51,30 +55,30 @@ export function sellPrice(paid: number, now: number): number {
   return now > paid ? paid + Math.floor((now - paid) / 2) : now;
 }
 
-/** How much a fixture lifts or lowers a player's usual points. */
-function fixtureFactor(match: { difficulty: number; home: boolean }): number {
-  return (1.3 - 0.1 * match.difficulty) * (match.home ? 1.05 : 0.95);
-}
+/** How far the published predictions, which know the team news, count in the next gameweek; our own forecast is the rest. */
+const PUBLISHED_SHARE = 2 / 3;
+/** How far a gap between the two carries into the weeks after. */
+const PUBLISHED_CARRY = 0.3;
 
-export function toCandidates(outlooks: Outlook[], runs: Map<number, ClubRun>, nextGameweek: number): Candidate[] {
+/** `forecasts` are this app's own expected points for each week (services/underlying.ts). */
+export function toCandidates(outlooks: Outlook[], forecasts: Map<number, Array<{ points: number }>>, weaker: Set<number> = new Set()): Candidate[] {
   return outlooks.map((o) => {
-    const matches = runs.get(o.team)?.matches ?? [];
-    const load = (week: number) => matches.filter((m) => m.gameweek === nextGameweek + week).reduce((sum, m) => sum + fixtureFactor(m), 0);
-    const next = o.predicted?.points ?? 0;
-    const nextLoad = load(0);
-    const out = o.availability !== null && next === 0;
-    let rate: number;
-    if (next > 0 && nextLoad > 0) rate = 0.65 * (next / nextLoad) + 0.35 * o.pointsPerMatch * (o.predicted?.startChance ?? 1);
-    else if (out || nextLoad === 0) rate = 0.5 * o.pointsPerMatch;
-    else rate = 0;
+    const own = WEEK_WEIGHTS.map((_, week) => forecasts.get(o.id)?.[week]?.points ?? 0);
+    const published = o.predicted?.points ?? 0;
+    const gap = published > 0 && own[0] > 0 ? Math.min(1.5, Math.max(0.5, published / own[0])) : 1;
     return {
       id: o.id,
       name: o.name,
       type: TYPES[o.position],
       club: o.team,
       price: Math.round(o.price * 10),
-      weeks: WEEK_WEIGHTS.map((_, week) => (week === 0 ? next : rate * load(week))),
-      out,
+      weeks: own.map((points, week) => {
+        // No prediction means he isn't expected to play.
+        if (week === 0) return published > 0 ? PUBLISHED_SHARE * published + (1 - PUBLISHED_SHARE) * points : 0;
+        return points * (1 - PUBLISHED_CARRY + PUBLISHED_CARRY * gap);
+      }),
+      weaker: weaker.has(o.team),
+      out: o.availability !== null && published === 0,
     };
   });
 }
@@ -198,6 +202,7 @@ export function squadProblem(squad: Array<Pick<Candidate, "id" | "type" | "club"
 
 // --- Choosing players ---
 
+const clubLimit = (p: Candidate) => (p.weaker ? MAX_PER_WEAKER_CLUB : MAX_PER_CLUB);
 const worth = (p: Candidate, weeks = WEEK_WEIGHTS.length) => p.weeks.slice(0, weeks).reduce((sum, v, i) => sum + v * WEEK_WEIGHTS[i], 0);
 
 /** Players worth considering: drop anyone with several better ones in the same position for the same money or less. */
@@ -247,7 +252,7 @@ function forEachSwap(
   const clubs = new Map<number, number>();
   for (const p of squad) clubs.set(p.club, (clubs.get(p.club) ?? 0) + 1);
   const room = (p: Candidate, outs: Candidate[], other?: Candidate) =>
-    (clubs.get(p.club) ?? 0) - outs.filter((o) => o.club === p.club).length + (other?.club === p.club ? 1 : 0) < MAX_PER_CLUB;
+    (clubs.get(p.club) ?? 0) - outs.filter((o) => o.club === p.club).length + (other?.club === p.club ? 1 : 0) < clubLimit(p);
 
   for (let i = 0; i < squad.length; i++) {
     const a = squad[i];
@@ -317,7 +322,7 @@ function fillSquad(kept: Candidate[], pool: Candidate[]): Candidate[] {
   for (const p of pool) {
     if (squad.length === 15) break;
     if (squad.includes(p) || squad.filter((s) => s.type === p.type).length >= SQUAD_SHAPE[p.type]) continue;
-    if (squad.filter((s) => s.club === p.club).length >= MAX_PER_CLUB) continue;
+    if (squad.filter((s) => s.club === p.club).length >= clubLimit(p)) continue;
     squad.push(p);
   }
   return squad;
@@ -448,7 +453,7 @@ export function replaceUnavailable(squad: Candidate[], pool: Candidate[], budget
 // --- Chips ---
 
 /** The gain that makes each chip worth playing early in its half of the season. */
-const CHIP_TARGET: Record<string, number> = { "3xc": 10, bboost: 17, freehit: 18, wildcard: 16 };
+const CHIP_TARGET: Record<string, number> = { "3xc": 10, bboost: 17, freehit: 18, wildcard: 26 };
 /** Over the last gameweeks of a half the bar drops, because an unused chip is worth nothing. */
 const CHIP_RUN_IN = 6;
 

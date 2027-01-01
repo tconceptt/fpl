@@ -4,6 +4,7 @@ import type { BootstrapEvent, BootstrapPlayer, Fixture, LiveGameweekData } from 
 import { buildLevelTable, carryOver, formatBotTeam, levelPlace, ordinal, resolveWeek, startedWeeks, toWeek, type BotTeamView, type BotWeek } from "@/services/bot-team";
 import {
   SQUAD_BUDGET,
+  WEEK_WEIGHTS,
   buildSquad,
   chipIsWorthIt,
   lineup,
@@ -28,7 +29,7 @@ function makePool(): Candidate[] {
     for (const type of [0, 1, 1, 2, 2, 3]) {
       const price = 40 + ((id * 17) % (type < 2 ? 25 : 80));
       const points = Math.round((price / 18 + ((id * 7) % 10) / 5) * 10) / 10;
-      pool.push({ id, name: `P${id}`, type, club, price, weeks: [points, points, points, points], out: false });
+      pool.push({ id, name: `P${id}`, type, club, price, weeks: WEEK_WEIGHTS.map(() => points), out: false });
       id++;
     }
   }
@@ -70,6 +71,14 @@ describe("building a squad", () => {
     const star = bestSquad(null)[0];
     const without = buildSquad(pool.map((p) => (p.id === star.id ? { ...p, out: true } : p)), SQUAD_BUDGET, null);
     expect(without.some((p) => p.id === star.id)).toBe(false);
+  });
+
+  it("takes only one player from a weaker club", () => {
+    const weaker = new Set(bestSquad(null).map((p) => p.club).filter((club, i, all) => all.indexOf(club) !== i));
+    expect(weaker.size).toBeGreaterThan(0);
+    const squad = buildSquad(makePool().map((p) => ({ ...p, weaker: weaker.has(p.club) })), SQUAD_BUDGET, null);
+    for (const club of weaker) expect(squad.filter((p) => p.club === club).length).toBeLessThanOrEqual(1);
+    expect(squadProblem(squad)).toBeNull();
   });
 
   it("names what is wrong with an illegal squad", () => {
@@ -133,7 +142,7 @@ describe("weekly transfers", () => {
     const pool = makePool();
     const week = firstWeek();
     const hurt = week.picks.find((p) => p.is_captain)!.element;
-    const now = pool.map((p) => (p.id === hurt ? { ...p, out: true, weeks: [0, 0, 0, 0] } : p));
+    const now = pool.map((p) => (p.id === hurt ? { ...p, out: true, weeks: WEEK_WEIGHTS.map(() => 0) } : p));
     const plans = transferPlans(week, now);
     expect(plans[0].outs.map((p) => p.id)).toContain(hurt);
     for (const plan of plans) {
@@ -153,7 +162,7 @@ describe("weekly transfers", () => {
     const pool = makePool();
     const week = { ...firstWeek(), freeTransfers: 3 };
     const hurt = new Set(week.picks.slice(1, 4).map((p) => p.element));
-    const now = pool.map((p) => (hurt.has(p.id) ? { ...p, out: true, weeks: [0, 0, 0, 0] } : p));
+    const now = pool.map((p) => (hurt.has(p.id) ? { ...p, out: true, weeks: WEEK_WEIGHTS.map(() => 0) } : p));
     const three = transferPlans(week, now).find((p) => p.ins.length === 3)!;
     expect(three.hit).toBe(0);
     expect(new Set(three.outs.map((p) => p.id))).toEqual(hurt);
@@ -182,7 +191,7 @@ describe("weekly transfers", () => {
   it("swaps out only the player who was ruled out", () => {
     const pool = makePool();
     const squad = bestSquad("bboost");
-    const now = pool.map((p) => (p.id === squad[3].id ? { ...p, out: true, weeks: [0, 0, 0, 0] } : p));
+    const now = pool.map((p) => (p.id === squad[3].id ? { ...p, out: true, weeks: WEEK_WEIGHTS.map(() => 0) } : p));
     const byId = new Map(now.map((p) => [p.id, p]));
     const next = replaceUnavailable(squad.map((p) => byId.get(p.id)!), now, SQUAD_BUDGET, "bboost");
     expect(squadProblem(next)).toBeNull();
