@@ -72,6 +72,36 @@ export async function deleteState(key: string): Promise<void> {
   memState.delete(fullKey);
 }
 
+// --- Maps whose fields are written one at a time, so two writers can't undo each other ---
+
+export async function getMap<T>(key: string): Promise<Record<string, T>> {
+  const redis = getRedis();
+  if (redis) return (await redis.hgetall<Record<string, T>>(KEY_PREFIX + key)) ?? {};
+  return { ...(await getState<Record<string, T>>(key)) };
+}
+
+/** The TTL covers the whole map and is refreshed on every write. */
+export async function setMapField<T>(key: string, field: string, value: T, ttlSeconds: number): Promise<void> {
+  const fullKey = KEY_PREFIX + key;
+  const redis = getRedis();
+  if (redis) {
+    await redis.pipeline().hset(fullKey, { [field]: value }).expire(fullKey, ttlSeconds).exec();
+    return;
+  }
+  memState.set(fullKey, { value: { ...(await getMap<T>(key)), [field]: value }, expiresAt: Date.now() + ttlSeconds * 1000 });
+}
+
+export async function deleteMapField(key: string, field: string): Promise<void> {
+  const fullKey = KEY_PREFIX + key;
+  const redis = getRedis();
+  if (redis) {
+    await redis.hdel(fullKey, field);
+    return;
+  }
+  const entry = memState.get(fullKey);
+  if (entry) delete (entry.value as Record<string, unknown>)[field];
+}
+
 /**
  * Add `amount` (an integer) to a counter and return the new total. The TTL is
  * refreshed on every add, so a counter outlives its period by at most that.

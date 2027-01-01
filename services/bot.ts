@@ -9,16 +9,17 @@
 
 import * as client from "@/lib/fpl/client";
 import { cachedKind } from "@/lib/fpl/cache";
-import { escapeHtml } from "@/lib/telegram";
+import { escapeHtml, isGroupAdmin } from "@/lib/telegram";
 import { chipWindowsFromBootstrap } from "@/lib/chips";
 import { getH2HPage } from "@/services/h2h";
 import { getLeagueSnapshot, type ManagerSnapshot } from "@/services/league";
 import { getPrizes } from "@/services/prizes";
+import { identify, loadLinks, nameMentions, ownerOf, saveLink, type Mention, type TelegramUser } from "@/services/people";
 import { aiConfigured } from "@/lib/ai";
 import { takeAllowance } from "@/lib/ai-usage";
 import { answerQuestion, managersCalled } from "@/services/ai-ask";
 import { MAX_NAME_GUESSES } from "@/services/names";
-import { findManagers, loadPreviewFacts, loadRoastFacts } from "@/services/ai-facts";
+import { loadPreviewFacts, loadRoastFacts } from "@/services/ai-facts";
 import { recapStory, savedPreview, writePreview, writeRoast } from "@/services/ai-writer";
 import { botTeamOrNull, formatBotTeam, getBotTeam, guestLine, hiddenBotTeam } from "@/services/bot-team";
 import { getStatsData } from "@/app/stats/getStatData";
@@ -35,11 +36,12 @@ import {
   formatPrizes,
   formatTable,
   formatTransfers,
+  formatWho,
   formatWinners,
   helpText,
 } from "@/services/bot-replies";
 
-export const BOT_COMMANDS = ["table", "gw", "h2h", "chips", "transfers", "recap", "winners", "prizes", "deadline", "ask", "roast", "preview", "botteam", "help", "start"] as const;
+export const BOT_COMMANDS = ["table", "gw", "h2h", "chips", "transfers", "recap", "winners", "prizes", "deadline", "ask", "roast", "preview", "botteam", "iam", "thisis", "who", "help", "start"] as const;
 export type BotCommand = (typeof BOT_COMMANDS)[number];
 
 export interface ParsedCommand {
@@ -63,8 +65,9 @@ export function parseCommand(text: string | undefined): ParsedCommand | null {
 /** The parts of a Telegram message the bot reads. */
 export interface IncomingMessage {
   text?: string;
-  from?: { id: number; is_bot?: boolean; first_name?: string; last_name?: string };
-  reply_to_message?: { text?: string; from?: { id: number } };
+  from?: TelegramUser;
+  reply_to_message?: { text?: string; from?: TelegramUser };
+  entities?: Array<{ type: string; offset: number; length: number; user?: TelegramUser }>;
 }
 
 /**
@@ -89,22 +92,29 @@ export function parseMessage(message: IncomingMessage, bot: { id: number | null;
   return null;
 }
 
-/** Who asked, and what they were replying to. Only the AI commands use it. */
+/**
+ * Who asked, and what they were replying to. The Telegram accounts in it are
+ * never sent to Claude, only the FPL managers they belong to.
+ */
 export interface CommandContext {
-  userId: number | null;
-  /** Telegram display name, for "/roast me". Never sent to Claude. */
-  userName: string | null;
+  from: TelegramUser | null;
   /** The bot's own message being replied to. */
   repliedTo: string | null;
+  /** The person whose message is being replied to. Their text is not kept. */
+  repliedToUser: TelegramUser | null;
+  mentions: Mention[];
 }
 
-const NO_CONTEXT: CommandContext = { userId: null, userName: null, repliedTo: null };
+const NO_CONTEXT: CommandContext = { from: null, repliedTo: null, repliedToUser: null, mentions: [] };
 
 export function commandContext(message: IncomingMessage, botId: number | null): CommandContext {
   const parent = message.reply_to_message;
   return {
-    userId: message.from?.id ?? null,
-    userName: [message.from?.first_name, message.from?.last_name].filter(Boolean).join(" ") || null,
+    from: message.from ?? null,
+    repliedToUser: parent?.from && !parent.from.is_bot && parent.from.id !== botId ? parent.from : null,
+    mentions: (message.entities ?? []).flatMap((en) =>
+      en.type === "text_mention" && en.user ? [{ text: message.text?.slice(en.offset, en.offset + en.length) ?? "", user: en.user }] : []
+    ),
     repliedTo: botId !== null && parent?.from?.id === botId ? parent.text?.slice(0, MAX_REPLIED_TO) ?? null : null,
   };
 }
@@ -114,6 +124,7 @@ const MAX_REPLIED_TO = 2000;
 /** Leaves room for FPL loading and the send inside the route's 60 seconds. */
 const AI_TIMEOUT_MS = 40_000;
 const AI_OFF = "The AI commands aren't switched on yet.";
+const SAY_WHO = "Send /iam followed by your FPL name once, and I'll remember you.";
 const AI_FAILED = "My brain froze on that one. Try again in a minute.";
 
 function fullName(m: ManagerSnapshot): string {
@@ -126,21 +137,25 @@ async function roast(arg: string | null, ctx: CommandContext): Promise<string> {
   const snapshot = await getLeagueSnapshot();
   let chosen: ManagerSnapshot[];
   let note: string | null = null;
+  const userId = ctx.from?.id ?? null;
 
-  if (arg) {
-    const aboutSelf = arg.toLowerCase() === "me";
-    const query = aboutSelf ? ctx.userName ?? "" : arg.replace(/^@/, "");
-    let hits = findManagers(query, snapshot.managers);
-    let guessed = false;
-    if (aboutSelf && hits.length === 0) hits = findManagers(query.split(" ")[0], snapshot.managers);
-    if (!aboutSelf) ({ hits, guessed } = managersCalled(query, snapshot.managers));
-    if (aboutSelf && hits.length === 0) return "I can't tell which manager you are. Try /roast followed by your FPL name.";
+  if (arg?.toLowerCase() === "me") {
+    const me = identify(ctx.from, snapshot.managers, await loadLinks());
+    if (!me) return `I don't know which manager you are. ${SAY_WHO}`;
+    const refused = await takeAllowance(userId);
+    if (refused) return refused;
+    if (!me.sure) note = `Taking you for ${fullName(me.manager)}. If that's wrong, send /iam and your FPL name.`;
+    chosen = [me.manager];
+  } else if (arg) {
+    const links = await loadLinks();
+    const query = nameMentions(arg, ctx.mentions, snapshot.managers, links).replace(/^@/, "");
+    const { hits, guessed } = managersCalled(query, snapshot.managers, links);
     if (hits.length > MAX_NAME_GUESSES) return `That fits ${hits.length} people. Which one? ${hits.map((m) => escapeHtml(m.player_name)).join(", ")}`;
 
     const typed = query.slice(0, 50);
     if (hits.length === 0) return `No manager called "${escapeHtml(typed)}" in the league. See /table for names.`;
 
-    const refused = await takeAllowance(ctx.userId);
+    const refused = await takeAllowance(userId);
     if (refused) return refused;
     if (hits.length > 1) note = `"${typed}" could be ${hits.map(fullName).join(" or ")}, so here is one for each.`;
     else if (guessed) note = `Taking "${typed}" as ${fullName(hits[0])}.`;
@@ -149,7 +164,7 @@ async function roast(arg: string | null, ctx: CommandContext): Promise<string> {
     const input = await getRecapInput(await defaultRecapGameweek());
     if (input.managers.length === 0) return "Nobody has a score to roast yet.";
     const { entry } = [...input.managers].sort((a, b) => a.netPoints - b.netPoints || b.rank - a.rank)[0];
-    const refused = await takeAllowance(ctx.userId);
+    const refused = await takeAllowance(userId);
     if (refused) return refused;
     chosen = snapshot.managers.filter((m) => m.entry === entry);
   }
@@ -168,7 +183,7 @@ async function preview(ctx: CommandContext): Promise<string> {
   if (aiConfigured()) {
     try {
       story = await savedPreview(facts.gameweek);
-      if (!story && (await takeAllowance(ctx.userId)) === null) story = await writePreview(facts, AI_TIMEOUT_MS);
+      if (!story && (await takeAllowance(ctx.from?.id ?? null)) === null) story = await writePreview(facts, AI_TIMEOUT_MS);
     } catch (error) {
       console.error("Preview story failed:", error);
     }
@@ -180,11 +195,58 @@ async function ask(question: string | null, ctx: CommandContext, chat: boolean):
   if (!aiConfigured()) return AI_OFF;
   if (!question) return "Ask me anything about the league, e.g. /ask who has taken the most hits?";
   if (question.length > MAX_QUESTION) return `That's a long one. Keep it under ${MAX_QUESTION} characters.`;
-  const refused = await takeAllowance(ctx.userId);
+  const refused = await takeAllowance(ctx.from?.id ?? null);
   if (refused) return refused;
-  const answer = await answerQuestion({ question, previousAnswer: ctx.repliedTo, chat }, AI_TIMEOUT_MS);
+  const started = Date.now();
+  const [{ managers }, links] = await Promise.all([getLeagueSnapshot(), loadLinks()]);
+  const answer = await answerQuestion(
+    {
+      question: nameMentions(question, ctx.mentions, managers, links),
+      previousAnswer: ctx.repliedTo,
+      chat,
+      asker: identify(ctx.from, managers, links),
+      links,
+      repliedToPerson: ctx.repliedToUser?.id === ctx.from?.id ? null : identify(ctx.repliedToUser, managers, links),
+    },
+    Math.max(1, AI_TIMEOUT_MS - (Date.now() - started))
+  );
   if (!answer) return AI_FAILED;
   return chat ? escapeHtml(answer) : formatAiReply(answer);
+}
+
+/**
+ * `/iam [name]` links the sender's Telegram account to a manager; `/thisis
+ * [name]`, sent by an admin as a reply, links the person replied to. A team
+ * that is already someone's can only be moved by an admin.
+ */
+async function link(command: "iam" | "thisis", arg: string | null, ctx: CommandContext): Promise<string> {
+  const { from } = ctx;
+  if (!from) return "I can't see who sent that.";
+  const self = command === "iam";
+  const user = self ? from : ctx.repliedToUser;
+  if (!user) return "Reply to a message from the person you mean with /thisis and their FPL name.";
+  if (!self && !(await isGroupAdmin(from.id))) return "Only a group admin can do that. Everyone can link themselves with /iam and their FPL name.";
+
+  const [{ managers }, links] = await Promise.all([getLeagueSnapshot(undefined, { includePicks: false }), loadLinks()]);
+  if (!arg) {
+    if (!self) return "Add their FPL name, e.g. /thisis Abel";
+    const me = identify(from, managers, links);
+    if (!me) return `I don't know which manager you are. ${SAY_WHO}`;
+    if (!me.sure) return escapeHtml(`I think you are ${fullName(me.manager)}, going by your Telegram name. Send /iam and your FPL name to make it certain.`);
+    return escapeHtml(`You are ${fullName(me.manager)}. If that's wrong, send /iam and the right name.`);
+  }
+
+  const query = arg.replace(/^@/, "");
+  const { hits } = managersCalled(query, managers);
+  if (hits.length === 0) return `No manager called "${escapeHtml(query.slice(0, 50))}" in the league. See /table for names.`;
+  if (hits.length > 1) return `That fits ${hits.length} people. Use the full name: ${hits.map((m) => escapeHtml(m.player_name)).join(", ")}`;
+
+  const [manager] = hits;
+  if (self && ownerOf(manager.entry, links, from.id) && !(await isGroupAdmin(from.id))) {
+    return escapeHtml(`Someone else is already linked to ${fullName(manager)}. If that's wrong, ask an admin to reply to one of your messages with /thisis ${manager.player_name}`);
+  }
+  await saveLink(user, manager.entry, links);
+  return escapeHtml(self ? `Got it, you are ${fullName(manager)}. Ask me about "my team" any time.` : `Got it, that is ${fullName(manager)}.`);
 }
 
 /** `/botteam`: the bot's own team. A team that is picked but not yet locked in by the deadline stays secret. */
@@ -273,6 +335,13 @@ export async function handleBotCommand(parsed: ParsedCommand, ctx: CommandContex
       return preview(ctx);
     case "botteam":
       return botTeam();
+    case "iam":
+    case "thisis":
+      return link(parsed.command, parsed.arg, ctx);
+    case "who": {
+      const [{ managers }, links] = await Promise.all([getLeagueSnapshot(undefined, { includePicks: false }), loadLinks()]);
+      return formatWho(managers, links);
+    }
     case "help":
     case "start":
       return helpText();

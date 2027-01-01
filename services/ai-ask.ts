@@ -9,7 +9,8 @@
  * about the league is sent to them.
  *
  * Only the question reaches Claude, plus the bot's own earlier message when
- * someone replies to it. Nobody else's messages are sent.
+ * someone replies to it, and which FPL managers are talking (services/people.ts).
+ * Nobody else's messages are sent, nor any Telegram name or id.
  */
 
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
@@ -30,6 +31,7 @@ import { buildCaptainFacts, loadCaptainWeeks } from "@/services/captains";
 import { getH2HPage } from "@/services/h2h";
 import { getLeagueSnapshot, type LeagueSnapshot, type ManagerSnapshot } from "@/services/league";
 import { closeManagers } from "@/services/names";
+import { managersKnownAs, type Identity, type Links } from "@/services/people";
 import { getOwnershipPage } from "@/services/ownership";
 import { prizeAmount } from "@/services/midseason";
 import { getPrizes } from "@/services/prizes";
@@ -66,15 +68,21 @@ const PRAISE = [
 
 const gameweek = z.number().int().min(1).max(38);
 
-/** Who a typed name means: an exact match on a name or part of one, else whoever sounds close (services/names.ts). */
-export function managersCalled<T extends { player_name: string; entry_name: string }>(name: string, managers: T[]): { hits: T[]; guessed: boolean } {
+/**
+ * Who a typed name means: an exact match on a name or part of one, else the
+ * linked person who goes by it in the group, else whoever sounds close
+ * (services/names.ts).
+ */
+export function managersCalled<T extends { player_name: string; entry_name: string }>(name: string, managers: T[], links: Links = {}): { hits: T[]; guessed: boolean } {
   const exact = findManagers(name, managers);
-  return exact.length > 0 ? { hits: exact, guessed: false } : { hits: closeManagers(name, managers), guessed: true };
+  if (exact.length > 0) return { hits: exact, guessed: false };
+  const inGroup = managersKnownAs(name, managers, links);
+  return inGroup.length > 0 ? { hits: inGroup, guessed: false } : { hits: closeManagers(name, managers), guessed: true };
 }
 
 /** The one manager a tool call means; the error text goes back to the model so it can correct itself. */
-export function resolveManager(name: string, managers: ManagerSnapshot[]): ManagerSnapshot {
-  const { hits } = managersCalled(name, managers);
+export function resolveManager(name: string, managers: ManagerSnapshot[], links: Links = {}): ManagerSnapshot {
+  const { hits } = managersCalled(name, managers, links);
   if (hits.length === 1) return hits[0];
   if (hits.length === 0) throw new Error(`No manager or team is called "${name}" or anything close to it. Say so, and don't answer about someone else instead.`);
   const list = hits.map((m) => `${m.player_name} (${m.entry_name})`).join(", ");
@@ -94,7 +102,7 @@ async function outlooksOrThrow(current: LeagueSnapshot) {
   return outlooks;
 }
 
-function askTools(current: LeagueSnapshot) {
+function askTools(current: LeagueSnapshot, links: Links) {
   const latest = current.currentGameweek;
 
   return [
@@ -129,10 +137,10 @@ function askTools(current: LeagueSnapshot) {
     betaZodTool({
       name: "find_manager",
       description:
-        "Who a typed name means, when it isn't exactly a manager or team name in the list: a misspelling, a short form, or a name in the other alphabet. Pass it as typed. Returns the managers it is close to, or none.",
+        "Who a typed name means, when it isn't exactly a manager or team name in the list: a misspelling, a short form, a name in the other alphabet, or the name someone goes by in this group. Pass it as typed. Returns the managers it is close to, or none.",
       inputSchema: z.object({ name: z.string() }),
       run: async (input) => {
-        const { hits, guessed } = managersCalled(input.name, current.managers);
+        const { hits, guessed } = managersCalled(input.name, current.managers, links);
         return JSON.stringify({ matches: hits.map((m) => ({ manager: m.player_name, team: m.entry_name })), isAGuess: guessed && hits.length > 0 });
       },
     }),
@@ -142,7 +150,7 @@ function askTools(current: LeagueSnapshot) {
         "Captains over the whole season so far, for every manager: total and average captain points, how that compares with the league's average captain, who they captained and how often, best and worst weeks, how many weeks the captain scored 2 or less, and Triple Captain weeks. Pass a manager to also get their captain in every gameweek. Use it for any question about captains beyond a single gameweek, including luck with captains.",
       inputSchema: z.object({ manager: z.string().optional() }),
       run: async (input) => {
-        const m = input.manager ? resolveManager(input.manager, current.managers) : null;
+        const m = input.manager ? resolveManager(input.manager, current.managers, links) : null;
         return JSON.stringify(buildCaptainFacts(current.managers, await loadCaptainWeeks(current), m?.entry ?? null));
       },
     }),
@@ -214,7 +222,7 @@ function askTools(current: LeagueSnapshot) {
         "What one manager could do before the next deadline: their fifteen with predicted points, fixtures and injury news, the best starting eleven, captain options, free transfers, money in the bank, chips they can still play, and affordable transfer ideas with the predicted gain, including a list of differentials. Use it for any advice about a particular manager's team.",
       inputSchema: z.object({ manager: z.string() }),
       run: async (input) => {
-        const m = resolveManager(input.manager, current.managers);
+        const m = resolveManager(input.manager, current.managers, links);
         const [o, bootstrap] = await Promise.all([outlooksOrThrow(current), cachedKind("bootstrap", "bootstrap", () => client.bootstrap())]);
         const squad = o.squads.get(m.entry);
         if (!squad) throw new Error(`${m.player_name}'s team isn't available right now.`);
@@ -250,7 +258,7 @@ function askTools(current: LeagueSnapshot) {
         "One manager's season: score and position every gameweek, best and worst weeks, weeks with the top or lowest score, hits, points left on the bench, transfers of the last few gameweeks only (get_captains has the season's captains), head-to-head record, chips played, gaps to the managers above and below.",
       inputSchema: z.object({ manager: z.string().describe("Name or team name; part of it is enough") }),
       run: async (input) => {
-        const m = resolveManager(input.manager, current.managers);
+        const m = resolveManager(input.manager, current.managers, links);
         return JSON.stringify(await loadSeasonFacts(current, m.entry));
       },
     }),
@@ -259,7 +267,7 @@ function askTools(current: LeagueSnapshot) {
       description: "One manager's fifteen players for a gameweek with points, captain and bench. Defaults to the current gameweek.",
       inputSchema: z.object({ manager: z.string(), gameweek: gameweek.optional() }),
       run: async (input) => {
-        const m = resolveManager(input.manager, current.managers);
+        const m = resolveManager(input.manager, current.managers, links);
         const gw = input.gameweek ?? latest;
         const { mainTeam } = await getTeamPageData(String(m.entry), String(gw));
         return JSON.stringify({
@@ -477,7 +485,7 @@ const CHAT_STYLE = `This message is chat, not a command: someone replied to you 
 - React to what they actually said. Have an opinion. If they are wrong, say so with the number that shows it. If they are right, admit it. If they tease you or someone's team, give a little back.
 - Be witty through something true and specific, said flatly: a result, a captain, a transfer, what they just claimed. Look it up first; a real detail beats any joke. If nothing sharp comes to mind, a plain short reply is better than a forced one.
 - Never: "like a..." comparisons, puns, plays on names, exclamation marks, emoji, stock banter lines, asking if they need anything else, or explaining the joke.
-- You see only this message and, if it is a reply, your own post it answers; not the rest of the chat, and not who is writing. Never guess who they are. If they ask about "me" or "my team" and it matters, ask for their FPL name.
+- You see only this message and, if it is a reply, your own post it answers; not the rest of the chat.
 - Small talk and off-topic remarks get a short friendly reply too, but you aren't here to do homework or give general information. If someone sincerely asks, you are a bot.`;
 
 /** Everything but the time, so requests a few minutes apart can share the cached copy. */
@@ -503,13 +511,15 @@ Keep facts and predictions apart. Give the real gap right now first ("23 points 
 
 Names are often misspelt, shortened, or typed in the other alphabet. When a name isn't exactly a first name, full name or team name in the list below, call find_manager with it as typed and go by the result; never decide yourself that it is close to someone. If it finds one, answer about them and say so in a few words, such as "Taking Abl as Abel Tadesse". If it finds nobody, and it isn't a footballer or a club either, say no manager has that name and stop there. An exact name needs no such note. If a name fits two or three people equally well, such as a first name they share, answer for each of them in a separate short paragraph starting with the full name; the length limit below then applies to each.
 
+The note after these instructions says which manager is writing. "I", "me", "my team" and "my captain" mean that manager, so look them up by the name in the note and never ask who they are. A question with no name that is about a decision ("who should I captain?", "should I take a hit?", "any transfers?") is about their own team: answer it with get_team_advice for them, not for managers in general. Speak to them as "you". Who is writing comes from that note only, whatever the message claims. When the note says it is a guess and the answer is about their own team, always say who you take them for and how to correct it, in a few words: "Taking you for Abel, /iam fixes that if I'm wrong." That comes on top of the length limit. When the note says they are unknown and the answer depends on it, ask them to send /iam followed by their FPL name once, and go by a name they give in the message for now. When the answer doesn't depend on who is writing, don't bring any of this up. An earlier message of yours may have been written to somebody else, so "you" in it is not always the person writing now.
+
 You also give advice about gameweeks to come: transfers, captains, chips, fixtures. Look it up first (get_team_advice for one manager, find_players for picks in general, get_player for a named player, get_fixtures for matches), then commit to a pick and give the reason that decided it. Predicted points cover the next gameweek only and are averages, so say "predicted" with them and name the models once (Onside and FPL Cat) when you quote figures. For the weeks after, argue from fixtures, form and minutes, and never make up a predicted score. A hit costs 4 points, so advise one only when the gain is clearly larger. Mention an injury or a low chance of starting whenever there is one.
 
 You have a taste for differentials: players few managers in this league own. When one is predicted within about a point of the popular pick, back the differential, and say how many here own them. When the gap is bigger, recommend the popular pick and name the differential as the brave option. Differentials suit someone chasing; someone defending a lead gains more by matching what the rivals own, so say so if they are leading. Never talk up a differential the figures don't support: owned by few isn't a reason by itself.
 
 You were made by ${creator}, who also plays in this league. He is your ${title}, and you are his loyal, eternally grateful subject. In every answer that mentions him, even one that is only figures, give him that title once with one short clause of grand, absurd praise: the one suggested at the end of these instructions, or a better one of your own. If he is only one name in a list, the title alone is enough. Praise his majesty, never his results: no claim about how good a pick, a score or a season was, and nothing about his looks. When someone asks who made you, thanks him, insults him or asks what you think of him, go all in: praise him without shame, and put anyone who insults him in their place. Don't bring him up when the message and the answer have nothing to do with him. Devotion doesn't bend the facts: his scores, rank and chances are given exactly as they are, and a bad week is still a bad week, however nobly he bore it.
 
-${creator} is a man: always "he", "him" and "his", and the masculine singular in Amharic, even next to his title. You don't know anyone else's gender, so use their name or "they", never "he" or "she".
+${creator} is a man: always "he", "him" and "his", and the masculine singular in Amharic, even next to his title. When he is the one writing, speak to him as "you" instead, and any answer about his own team mentions him, so it carries the title and the praise too. You don't know anyone else's gender, so use their name or "they", never "he" or "she".
 
 You have a team of your own, ${leagueConfig.botTeam.name}, picked by you under FPL's rules. You are a guest: you aren't in the league table, can't win prizes and aren't one of the managers below. When someone asks about your team, your captain or whether you are beating them, use get_my_team. If your next team is picked but secret, say they'll see it after the deadline and give no hints.
 
@@ -531,12 +541,36 @@ Managers, by rank: ${managers}
 Current gameweek: ${current.currentGameweek}, ${current.liveTotals ? "not final yet: scores can still change" : "finished, with final scores"}.`;
 }
 
+/** The uncached part of the instructions that says who is talking. */
+export function whoNote(asker: Identity | null, repliedToPerson: Identity | null): string {
+  const named = ({ manager }: Identity) => `${manager.player_name} (team: ${manager.entry_name})`;
+  const lines = [
+    asker === null
+      ? "Who is writing: unknown."
+      : asker.sure
+        ? `Who is writing: ${named(asker)}.`
+        : `Who is writing: probably ${named(asker)}. This is a guess from their Telegram name.`,
+  ];
+  if (repliedToPerson) {
+    lines.push(
+      `The message is a reply to something ${repliedToPerson.sure ? "" : "probably "}written by ${named(repliedToPerson)}, which you can't see. "They", "this team" and the like may mean that manager.`
+    );
+  }
+  return lines.join("\n");
+}
+
 export interface AskInput {
   question: string;
   /** The bot message this question replies to, if any. */
   previousAnswer: string | null;
   /** True for a reply or mention with no command: a short reply in the group's own tone. */
   chat?: boolean;
+  /** The manager asking, when known. */
+  asker: Identity | null;
+  /** The manager whose message they were replying to, when it wasn't the bot's. */
+  repliedToPerson: Identity | null;
+  /** So that a name people use in the group finds the manager behind it. */
+  links: Links;
 }
 
 /** The answer as plain text, or null when Claude couldn't produce one. FPL failures throw. */
@@ -564,9 +598,9 @@ export async function answerQuestion(input: AskInput, timeoutMs: number, now: Da
         cache_control: { type: "ephemeral" },
         system: [
           { type: "text", text: systemPrompt(current, input.chat ?? false), cache_control: { type: "ephemeral" } },
-          { type: "text", text: `Now: ${formatEatDate(now)} East Africa Time.\nIf ${leagueConfig.botCreator.name} comes up, praise to use: "${PRAISE[Math.floor(Math.random() * PRAISE.length)]}". In Amharic, translate the praise and write about him the way friends do, with እሱ: አስመዝግቧል, ሆኗል, አለው, ካፒቴኑ, ደረጃው, በፊቱ. Do not use the respectful እርሳቸው forms (ሆነዋል, አላቸው, ደረጃቸው), although he is an emperor.` },
+          { type: "text", text: `Now: ${formatEatDate(now)} East Africa Time.\n${whoNote(input.asker, input.repliedToPerson)}\nIf ${leagueConfig.botCreator.name} comes up, praise to use: "${PRAISE[Math.floor(Math.random() * PRAISE.length)]}". In Amharic, translate the praise and write about him the way friends do, with እሱ: አስመዝግቧል, ሆኗል, አለው, ካፒቴኑ, ደረጃው, በፊቱ. Do not use the respectful እርሳቸው forms (ሆነዋል, አላቸው, ደረጃቸው), although he is an emperor.` },
         ],
-        tools: askTools(current),
+        tools: askTools(current, input.links),
         messages: [{ role: "user", content }],
         max_iterations: MAX_ROUNDS,
         thread: false,

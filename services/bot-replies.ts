@@ -10,6 +10,7 @@ import { formatEatDate, formatRemaining } from "@/lib/time";
 import type { PreviewFacts } from "@/services/ai-facts";
 import type { H2HPage } from "@/services/h2h";
 import type { LeagueSnapshot, ManagerSnapshot } from "@/services/league";
+import type { Links } from "@/services/people";
 import type { ManagerOfTheMonth, Prizes } from "@/services/prizes";
 import type { ManagerTransfers } from "@/services/transfers";
 
@@ -283,6 +284,27 @@ export function formatPreview(facts: PreviewFacts, story: string | null): string
   return parts.join("\n\n");
 }
 
+/** `/who`: the managers whose Telegram account is known, and those still missing. */
+export function formatWho(managers: Array<Pick<ManagerSnapshot, "entry" | "player_name">>, links: Links): string {
+  const byEntry = new Map(Object.values(links).map((l) => [l.entry, l]));
+  const sorted = [...managers].sort((a, b) => a.player_name.localeCompare(b.player_name));
+  const known = sorted.filter((m) => byEntry.has(m.entry));
+  const missing = sorted.filter((m) => !byEntry.has(m.entry));
+  const lines = known.map((m) => {
+    const name = byEntry.get(m.entry)?.name;
+    return `<b>${e(m.player_name)}</b>${name ? ` is ${e(name)} here` : ""}`;
+  });
+  return [
+    `<b>Who is who</b>\n${lines.length > 0 ? lines.join("\n") : "I don't know anyone yet."}`,
+    ...(missing.length > 0
+      ? [
+          `Not linked yet: ${missing.map((m) => e(m.player_name)).join(", ")}`,
+          "If that's you, send /iam and your FPL name. An admin can also reply to someone's message with /thisis and their FPL name.",
+        ]
+      : []),
+  ].join("\n\n");
+}
+
 export function helpText(): string {
   return [
     "<b>Commands</b>",
@@ -299,6 +321,8 @@ export function helpText(): string {
     "/ask [question] — ask anything about the league, or get advice for the next gameweeks. Mentioning me works too",
     "/botteam — my own team and how it is doing",
     "/roast [name] — a roast, by default for the last Qitawrari of the week",
+    "/iam [your FPL name] — tell me once which team is yours, and \"my team\" works from then on",
+    "/who — who I know, and who I don't yet",
     `Chip labels: ${chipDisplayOrder.map((n) => `${CHIP_ABBR[n]} ${chipLabel(n)}`).join(", ")}`,
     'Predicted points: <a href="https://fplcat.com">FPL Cat model</a> and <a href="https://onsidearena.com">Onside</a>',
   ].join("\n");

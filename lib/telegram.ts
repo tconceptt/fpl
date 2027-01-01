@@ -141,6 +141,27 @@ export async function botUsername(): Promise<string | null> {
   return cachedUsername ?? null;
 }
 
+/** Whether someone is an admin of the league group; false when Telegram can't be asked. */
+export async function isGroupAdmin(userId: number): Promise<boolean> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) return false;
+  try {
+    const response = await fetch(`https://api.telegram.org/bot${token}/getChatMember`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, user_id: userId }),
+      signal: AbortSignal.timeout(5000),
+    });
+    const body = (await response.json()) as { result?: { status?: string } };
+    return body.result?.status === "creator" || body.result?.status === "administrator";
+  } catch {
+    // Not logged with its error: a failed fetch can carry the URL, token included.
+    console.error("Telegram getChatMember failed");
+    return false;
+  }
+}
+
 const TYPING_INTERVAL_MS = 4500;
 
 /** Show "typing…" in the chat while `fn` runs. Telegram clears it after 5 seconds, so it is repeated. */

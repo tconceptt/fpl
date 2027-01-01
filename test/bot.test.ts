@@ -57,8 +57,8 @@ describe("parseMessage", () => {
 
   it("passes on only the bot's own message as context", () => {
     const from = { id: 5, first_name: "Abel" };
-    expect(commandContext({ text: "x", from, reply_to_message: fromBot("🤖 hi") }, 99)).toEqual({ userId: 5, userName: "Abel", repliedTo: "🤖 hi" });
-    expect(commandContext({ text: "x", from, reply_to_message: { text: "private", from: { id: 6 } } }, 99).repliedTo).toBeNull();
+    expect(commandContext({ text: "x", from, reply_to_message: fromBot("🤖 hi") }, 99)).toEqual({ from, repliedTo: "🤖 hi", repliedToUser: null, mentions: [] });
+    expect(commandContext({ text: "x", from, reply_to_message: { text: "private", from: { id: 6 } } }, 99)).toEqual({ from, repliedTo: null, repliedToUser: { id: 6 }, mentions: [] });
   });
 });
 
