@@ -9,7 +9,7 @@ import { addToCounter, getState } from "@/lib/bot-state";
 import { costMicroUsd, type TokenUsage } from "@/lib/ai";
 import { dayKey, monthOf } from "@/lib/time";
 
-export const DAILY_LIMIT_PER_PERSON = 10;
+export const DAILY_LIMIT_PER_PERSON = 20;
 export const DAILY_LIMIT_GROUP = 60;
 const DEFAULT_MONTHLY_BUDGET_USD = 3;
 /** Kept back from commands so a chatty month can't cost the group its recaps. */
