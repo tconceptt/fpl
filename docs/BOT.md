@@ -55,7 +55,7 @@ FPL goes down for an hour or so after most deadlines, and some nights. The cache
 - **Roasts.** `/roast` has its own voice, `ROAST_VOICE` in `services/ai-writer.ts`: one quick joke of 10 to 25 words, brutal and crude on purpose, with swearing allowed and no numbers. Slurs, sexual jokes and anything personal are not allowed. The decisions must be true, and only a manager's FPL judgement is a target. The last four roasts of each manager are saved, so the next one uses a different joke.
 - **Chances.** For questions like "who can catch the leader", `/ask` uses `buildRaceFacts`: the gap now, a rough gap once the current gameweek ends, form, and the chips each manager can still play in time.
 - **Models.** Claude Opus 5.6 writes, Claude Haiku 5.5 answers `/ask` (`lib/ai.ts`). Replies without a command use Claude Sonnet 5.6, which is wittier but costs about 2 cents each, until half the month's budget is spent; after that they use Haiku too.
-- **Limits.** 20 AI requests per person and 60 for the group per day, and a monthly spending limit of $3 (`AI_MONTHLY_BUDGET_USD` changes it). The last $0.50 is kept for recaps. See `lib/ai-usage.ts`. The limit is the bot's own estimate, checked before each request, so set a spend limit in the Claude Console too.
+- **Limits.** 20 AI requests per person and 120 for the group per day, and a monthly spending limit of $20 (`AI_MONTHLY_BUDGET_USD` changes it). The last $0.50 is kept for recaps. See `lib/ai-usage.ts`. The limit is the bot's own estimate, checked before each request, so set a spend limit in the Claude Console too.
 - **Privacy.** Only text addressed to the bot is sent to Anthropic: the question, the bot's own message if it is a reply to one, and which FPL managers are asking and being replied to. Other people's messages, Telegram names and ids are not. Linked accounts' Telegram names and ids are stored in Redis. League data (names, team names, scores) is.
 
 ## The bot's own team
@@ -89,7 +89,7 @@ The bot runs a team of its own, Shapata (`botTeam` in `config/league.ts`), from 
    | `TELEGRAM_WEBHOOK_SECRET` | any long random string, e.g. `openssl rand -hex 32` |
    | `CRON_SECRET` | another random string |
    | `ANTHROPIC_API_KEY` | optional, for the AI features: a key from the Claude Console |
-   | `AI_MONTHLY_BUDGET_USD` | optional, default 3 |
+   | `AI_MONTHLY_BUDGET_USD` | optional, default 20 |
 
    `KV_REST_API_URL` and `KV_REST_API_TOKEN` are already set by the Upstash integration; the bot's once-only state lives there.
 4. **Register the webhook** against the production URL:
