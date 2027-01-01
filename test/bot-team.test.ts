@@ -275,7 +275,7 @@ describe("the level table and messages", () => {
 
   it("starts everyone at the bot's first gameweek", () => {
     const table = buildLevelTable(snapshot, 19, 60);
-    expect(table.map((r) => [r.name, r.points])).toEqual([["T2", 70], ["Shapata FC", 60], ["T1", 56]]);
+    expect(table.map((r) => [r.name, r.points])).toEqual([["T2", 70], ["Shapata", 60], ["T1", 56]]);
     expect(levelPlace(table)).toBe(2);
     expect([1, 2, 3, 4, 11, 12, 21].map(ordinal)).toEqual(["1st", "2nd", "3rd", "4th", "11th", "12th", "21st"]);
   });
@@ -283,7 +283,7 @@ describe("the level table and messages", () => {
   it("shows picks without points at the reveal, and escapes names", () => {
     const player = (id: number, position: number, elementType: number) => ({ id, name: `A&${id}`, position, elementType, multiplier: position === 11 ? 2 : 1, isCaptain: position === 11, isViceCaptain: false, total: 7, rawTotal: 7 });
     const view = {
-      teamName: "Shapata FC", gw: 19, since: 19, chip: "bboost", netPoints: 60, hit: 0, total: 60, playersToStart: 3, predicted: 78.9, reason: "Fifteen starters.",
+      teamName: "Shapata", gw: 19, since: 19, chip: "bboost", netPoints: 60, hit: 0, total: 60, playersToStart: 3, predicted: 78.9, reason: "Fifteen starters.",
       transfers: [], beat: 1, managers: 2, levelTable: buildLevelTable(snapshot, 19, 60), players: [player(1, 1, 1), player(2, 11, 4), player(3, 12, 1)],
     } as unknown as BotTeamView;
     const reveal = formatBotTeam(view, true);

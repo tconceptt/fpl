@@ -42,7 +42,7 @@ export interface LeagueConfig {
 export const leagueConfig: LeagueConfig = {
   appTitle: "FPL Companion for the Qitawrari League",
   botCreator: { name: "Tettemqe", title: "Emperor Supreme" },
-  botTeam: { name: "Shapata FC", manager: "Shapata Bot" },
+  botTeam: { name: "Shapata", manager: "Shapata Bot" },
   midseasonPrize: { gameweek: 19, amountBirr: 10_000 },
   records: [
     {

@@ -24,6 +24,7 @@ import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap
 import { saveChanges, saveRecord } from "@/services/score-changes";
 import { decideTick, diffScores, formatScoreChanges, type StoredScores } from "@/services/tick";
 import { tickBotTeam, type BotTeamOutcome } from "@/services/bot-team";
+import { sendAnnouncement } from "@/services/announcement";
 import { findCurrentEvent, fixturesAllPlayed } from "@/services/settled";
 
 export const maxDuration = 60;
@@ -134,6 +135,8 @@ export async function GET(request: Request) {
 
   return withUpstreamCounter(async () => {
     try {
+      // Needs nothing from FPL, so it goes first.
+      const announcement = await sendAnnouncement(new Date());
       const bootstrap = await cachedKind("bootstrap", "bootstrap", () => client.bootstrap());
       const nextEvent = bootstrap.events.find((e) => e.is_next);
       const currentEvent =
@@ -236,6 +239,7 @@ export async function GET(request: Request) {
         monthAward,
         scoreCheck,
         botTeam,
+        announcement,
       });
     } catch (error) {
       // Deliberately 200, not 502: FPL goes down for maintenance most

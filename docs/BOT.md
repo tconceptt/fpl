@@ -46,7 +46,7 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 
 ## The bot's own team
 
-The bot runs a team of its own, Shapata FC (`botTeam` in `config/league.ts`), from GW19 of 26/27. It lives only in this app: FPL's terms allow one registration per person and no automated access, so there is no FPL account behind it. It is a guest. It never enters the league snapshot, so prizes, records, ownership and the H2H are untouched.
+The bot runs a team of its own, Shapata (`botTeam` in `config/league.ts`), from GW19 of 26/27. It lives only in this app: FPL's terms allow one registration per person and no automated access, so there is no FPL account behind it. It is a guest. It never enters the league snapshot, so prizes, records, ownership and the H2H are untouched.
 
 - **Rules.** £100.0m for the first squad, at most three players per club, one free transfer a week saved up to five, 4 points for each extra one, half the profit on a sale, and each chip once per half of the season. The first team can't use a Wildcard or Free Hit.
 - **Picking.** In the last hour before a deadline the tick works out the best legal plans (`services/bot-team-plan.ts`): mostly published predictions for the coming gameweek, and the app's own forecast for the five after it. It buys at most one player from any club in the bottom half on underlying numbers. Claude picks one of them and the captain, and writes the reason. Without Claude the best-rated plan is used. If no tick gets through before the deadline, last week's team plays on.
@@ -95,6 +95,7 @@ The bot runs a team of its own, Shapata FC (`botTeam` in `config/league.ts`), fr
 `/api/cron/tick` reads the cached bootstrap and the current gameweek's fixtures, then:
 
 - **Reminder** fires once when the next `deadline_time` is 30 minutes or less away. The Redis key `reminder:{gw}` is set with `SET NX` before sending, so overlapping ticks cannot both send. It is never sent late: a tick that arrives after the deadline skips it. Because GitHub only runs the schedule every few hours, `tick.yml` also reads the next deadline from FPL and, when it is under about five and a half hours away, sleeps until 25 minutes before it and calls the tick again, so the window is never missed even if cron-job.org is down.
+- **Announcement** is a one-off message queued with `queueAnnouncement` (`services/announcement.ts`). The next tick sends it once; it is dropped if its `expiresAt` has passed.
 - **Recap** fires once when every fixture in the current event has `finished_provisional: true` and FPL has not yet marked the gameweek `data_checked`. Bonus is provisional at that point, and the message says so. A postponed fixture is moved out of the event by FPL, so it does not hold the recap back. If a send fails the claim is released and the next tick retries.
 
 - **Mid-season prize.** The recap of gameweek 19 opens by congratulating the league leader on the 10,000 birr prize (or names everyone tied at the top). If FPL's final scores change the leader, the score-change message says who the prize goes to instead. The gameweek and amount are `midseasonPrize` in `config/league.ts`; set it each season, or to `null`.
