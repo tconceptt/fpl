@@ -27,6 +27,15 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 | `/who` | Which managers are linked to a Telegram account, and who is missing |
 | `/help` | This list |
 
+## When FPL is down
+
+FPL goes down for an hour or so after most deadlines, and some nights. The cache keeps the last copy of everything it fetched for a week past its normal lifetime, and the bot's replies fall back to it when FPL returns an error or takes more than five seconds (`withOldCopies` in `lib/fpl/old-copies.ts`, used by `handleBotCommand`).
+
+- Commands with figures end with a line saying FPL is down and when the data is from. Replies to `/ask` and chat mention it only when the answer depends on something that may have changed.
+- The bot's own team needs only the players' names from FPL. Between the deadline and FPL opening the gameweek, `/botteam` and questions about it show the picks without points.
+- The tick and the website never use old copies, so no recap, award or final score can come from one. Nothing the bot works out from old data is saved.
+- Something FPL was never asked for in the past week still can't be answered.
+
 ## AI features
 
 `/ask`, `/roast`, the written part of `/preview` and the recap itself are written by Claude. They need `ANTHROPIC_API_KEY` on Vercel. Without it `/ask` and `/roast` say they are switched off, and everything else works as before.
@@ -56,7 +65,7 @@ The bot runs a team of its own, Shapata (`botTeam` in `config/league.ts`), from 
 - **Picking.** In the last hour before a deadline the tick works out the best legal plans (`services/bot-team-plan.ts`): mostly published predictions for the coming gameweek, and the app's own forecast for the five after it. It buys at most one player from any club in the bottom half on underlying numbers. Claude picks one of them and the captain, and writes the reason. Without Claude the best-rated plan is used. If no tick gets through before the deadline, last week's team plays on.
 - **Forecast.** `services/underlying.ts` turns FPL's match-by-match stats into expected points per match: minutes and starts (recent ones count most), expected goals and assists (penalties included), defensive contributions, saves and bonus, against the expected goals each opponent makes and allows. On GW8–18 of 2026/27 its forecasts correlated 0.37 with actual points over four gameweeks, against 0.31 for points per match and fixture difficulty. It can't see a new penalty taker, a transfer's new role or an injury after the coming gameweek.
 - **Chips.** Code decides when a chip may be played: its gain has to clear a bar that drops over the last six gameweeks of each half.
-- **Secrecy.** The team is saved before the deadline and shown only after it, in the group, on `/bot` and under the league table.
+- **Secrecy.** The team is saved before the deadline and shown only after it: on request as soon as the deadline passes, and in the group, on `/bot` and under the league table once FPL opens the gameweek.
 - **Scoring.** Live points with the same auto-subs as everyone else, stored for good once FPL finalises the gameweek.
 - **State.** One Redis document a season, `bot:v1:team:2026` for 26/27. If it is lost the bot stops playing rather than starting a new team by itself. `decideBotTeam(new Date(), 60_000, true)` picks a first team.
 

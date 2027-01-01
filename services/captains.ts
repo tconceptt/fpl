@@ -10,6 +10,7 @@
 
 import * as client from "@/lib/fpl/client";
 import { cachedKind } from "@/lib/fpl/cache";
+import { dataAsOf } from "@/lib/fpl/old-copies";
 import { getState, setState } from "@/lib/bot-state";
 import { buildLivePointsMap, resolveProvisionalPicks } from "@/services/fpl-live";
 import { fetchPicks, type LeagueSnapshot } from "@/services/league";
@@ -136,6 +137,6 @@ export async function loadCaptainWeeks(snapshot: LeagueSnapshot): Promise<Captai
   );
 
   const weeks = perGameweek.flat();
-  if (complete) await setState(key, weeks, SAVED_TTL);
+  if (complete && !dataAsOf()) await setState(key, weeks, SAVED_TTL);
   return weeks;
 }

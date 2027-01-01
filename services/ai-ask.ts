@@ -17,6 +17,7 @@ import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import * as client from "@/lib/fpl/client";
 import { cachedKind } from "@/lib/fpl/cache";
+import { dataAsOf } from "@/lib/fpl/old-copies";
 import { ASK_MODEL, CHAT_MODEL, anthropic, logAiError, textOf } from "@/lib/ai";
 import { recordSpend, withinBudget } from "@/lib/ai-usage";
 import { chipLabel, chipStatus, chipWindowsFromBootstrap } from "@/lib/chips";
@@ -26,7 +27,7 @@ import { getStatsData } from "@/app/stats/getStatData";
 import { findManagers, midseasonPrizeFacts, loadPreviewFacts, loadRaceFacts, loadSeasonFacts } from "@/services/ai-facts";
 import { plainText } from "@/services/ai-writer";
 import { buildClubRuns, buildTeamAdvice, describe, freeTransfers, loadOutlooks, loadSeasonFixtures, pickPlayers, type Outlook } from "@/services/advice";
-import { getBotTeam, hiddenBotTeam, levelPlace } from "@/services/bot-team";
+import { getBotTeam, hiddenBotTeam, levelPlace, waitingBotTeam } from "@/services/bot-team";
 import { buildCaptainFacts, loadCaptainWeeks } from "@/services/captains";
 import { getH2HPage } from "@/services/h2h";
 import { getLeagueSnapshot, type LeagueSnapshot, type ManagerSnapshot } from "@/services/league";
@@ -410,9 +411,26 @@ function askTools(current: LeagueSnapshot, links: Links) {
     betaZodTool({
       name: "get_my_team",
       description:
-        "Your own team, the bot's: players with points, captain, chip, transfers, why you picked it, and how you compare with the managers in a gameweek and since you joined. Defaults to the current gameweek. A team picked for a deadline still to come is secret and not returned.",
+        "Your own team, the bot's: players with points, captain, chip, transfers, why you picked it, and how you compare with the managers in a gameweek and since you joined. Defaults to your latest team that isn't secret. A team picked for a deadline still to come is secret and not returned.",
       inputSchema: z.object({ gameweek: gameweek.optional() }),
       run: async (input) => {
+        const waiting = await waitingBotTeam();
+        if (waiting && (input.gameweek ?? waiting.gw) === waiting.gw) {
+          return JSON.stringify({
+            secretTeam: null,
+            team: {
+              gameweek: waiting.gw,
+              note: "The deadline has passed, so this team is no secret any more. FPL hasn't opened the gameweek yet, so there are no points and the managers' teams can't be seen.",
+              chip: waiting.chip ? chipLabel(waiting.chip) : null,
+              captain: waiting.captain,
+              hitCost: waiting.hit,
+              transfers: waiting.transfers,
+              predictedPoints: waiting.predicted,
+              reasonForThePicks: waiting.reason,
+              players: waiting.players.map((p) => ({ player: p.name, club: p.clubShortName, onBench: p.position > 11 })),
+            },
+          });
+        }
         const [view, hidden] = await Promise.all([getLeagueSnapshot(input.gameweek).then((s) => getBotTeam(s)), hiddenBotTeam()]);
         return JSON.stringify({
           secretTeam: hidden ? { gameweek: hidden.gw, shownAfterDeadline: hidden.deadline } : null,
@@ -559,6 +577,12 @@ export function whoNote(asker: Identity | null, repliedToPerson: Identity | null
   return lines.join("\n");
 }
 
+/** Tells Claude when FPL is down, and that most questions don't need to hear about it. */
+export function dataAgeNote(asOf: Date | null): string {
+  if (!asOf) return "";
+  return `\nFPL's servers are down, so what you look up is as it stood on ${formatEatDate(asOf)} East Africa Time. If the answer rests on something that may have changed since, such as scores or injury news, say in a few words that FPL is down and how old the figures are. Otherwise, as with your own picks or small talk, don't mention it.`;
+}
+
 export interface AskInput {
   question: string;
   /** The bot message this question replies to, if any. */
@@ -598,7 +622,7 @@ export async function answerQuestion(input: AskInput, timeoutMs: number, now: Da
         cache_control: { type: "ephemeral" },
         system: [
           { type: "text", text: systemPrompt(current, input.chat ?? false), cache_control: { type: "ephemeral" } },
-          { type: "text", text: `Now: ${formatEatDate(now)} East Africa Time.\n${whoNote(input.asker, input.repliedToPerson)}\nIf ${leagueConfig.botCreator.name} comes up, praise to use: "${PRAISE[Math.floor(Math.random() * PRAISE.length)]}". In Amharic, translate the praise and write about him the way friends do, with እሱ: አስመዝግቧል, ሆኗል, አለው, ካፒቴኑ, ደረጃው, በፊቱ. Do not use the respectful እርሳቸው forms (ሆነዋል, አላቸው, ደረጃቸው), although he is an emperor.` },
+          { type: "text", text: `Now: ${formatEatDate(now)} East Africa Time.\n${whoNote(input.asker, input.repliedToPerson)}${dataAgeNote(dataAsOf())}\nIf ${leagueConfig.botCreator.name} comes up, praise to use: "${PRAISE[Math.floor(Math.random() * PRAISE.length)]}". In Amharic, translate the praise and write about him the way friends do, with እሱ: አስመዝግቧል, ሆኗል, አለው, ካፒቴኑ, ደረጃው, በፊቱ. Do not use the respectful እርሳቸው forms (ሆነዋል, አላቸው, ደረጃቸው), although he is an emperor.` },
         ],
         tools: askTools(current, input.links),
         messages: [{ role: "user", content }],

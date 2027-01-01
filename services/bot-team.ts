@@ -426,25 +426,29 @@ export interface BotTeamRow {
   points: number;
 }
 
-export interface BotTeamView {
+/** What the bot picked for a gameweek. */
+export interface BotLineup {
   teamName: string;
   managerName: string;
   gw: number;
-  /** The first gameweek the bot played. */
-  since: number;
   chip: string | null;
-  /** This gameweek, before and after the hit. */
-  points: number;
   hit: number;
-  netPoints: number;
-  /** Every gameweek since the first, after hits. */
-  total: number;
-  playersToStart: number;
   captain: string | null;
   transfers: Array<{ in: string; out: string }>;
   predicted: number | null;
   reason: string | null;
   players: Array<PlayerBreakdown & { name: string; ownership: number }>;
+}
+
+export interface BotTeamView extends BotLineup {
+  /** The first gameweek the bot played. */
+  since: number;
+  /** This gameweek, before and after the hit. */
+  points: number;
+  netPoints: number;
+  /** Every gameweek since the first, after hits. */
+  total: number;
+  playersToStart: number;
   /** How many managers the bot is ahead of in this gameweek, and how many there are. */
   beat: number;
   managers: number;
@@ -458,6 +462,40 @@ async function scoreInputs(gw: number): Promise<{ live: LiveGameweekData; fixtur
     cachedKind("fixtures", `fixtures:${gw}`, () => client.fixtures(gw)),
   ]);
   return { live, fixtures };
+}
+
+function toLineup(week: BotWeek, details: TeamDetails, live: LiveGameweekData, fixtures: Fixture[], bootstrap: BootstrapData): BotLineup {
+  const players = new Map(bootstrap.elements.map((p) => [p.id, p]));
+  const name = (id: number) => players.get(id)?.web_name ?? "Unknown";
+  const captain = details.picks.find((p) => p.multiplier >= 2) ?? details.picks.find((p) => p.is_captain);
+  return {
+    teamName: leagueConfig.botTeam.name,
+    managerName: leagueConfig.botTeam.manager,
+    gw: week.gw,
+    chip: week.chip,
+    hit: week.hit,
+    captain: captain ? name(captain.element) : null,
+    transfers: week.transfers.map((t) => ({ in: name(t.in), out: name(t.out) })),
+    predicted: week.predicted,
+    reason: week.reason,
+    players: buildTeamBreakdown(details, live, fixtures, players, new Map(bootstrap.teams.map((t) => [t.id, t]))).map((p) => ({
+      ...p,
+      name: name(p.id),
+      ownership: Number.parseFloat(players.get(p.id)?.selected_by_percent ?? "0") || 0,
+    })),
+  };
+}
+
+/**
+ * The team for a gameweek whose deadline has passed but which FPL hasn't
+ * opened yet, or null. FPL is usually down for that hour or so, and the team
+ * is ours: only the players' names come from FPL.
+ */
+export async function waitingBotTeam(now: Date = new Date()): Promise<BotLineup | null> {
+  const bootstrap = await cachedKind("bootstrap", "bootstrap", () => client.bootstrap());
+  const week = startedWeeks(await loadWeeks(bootstrap.events), bootstrap.events, now).at(-1);
+  const opened = bootstrap.events.find((e) => e.is_current)?.id ?? 0;
+  return week && week.gw > opened ? toLineup(week, asDetails(week), { elements: [] }, [], bootstrap) : null;
 }
 
 /** The bot's team in the snapshot's gameweek, or null when it has none there yet. */
@@ -479,33 +517,18 @@ export async function getBotTeam(snapshot: LeagueSnapshot, now: Date = new Date(
 
   const { live, fixtures } = await scoreInputs(week.gw);
   const details = resolveWeek(week, live, fixtures, players);
-  const name = (id: number) => players.get(id)?.web_name ?? "Unknown";
-  const captain = details.picks.find((p) => p.multiplier >= 2) ?? details.picks.find((p) => p.is_captain);
   const points = gross.get(week.gw) ?? 0;
   const netPoints = points - week.hit;
   const total = weeks.reduce((sum, w) => sum + (gross.get(w.gw) ?? 0) - w.hit, 0);
   const since = weeks[0].gw;
 
   return {
-    teamName: leagueConfig.botTeam.name,
-    managerName: leagueConfig.botTeam.manager,
-    gw: week.gw,
+    ...toLineup(week, details, live, fixtures, bootstrap),
     since,
-    chip: week.chip,
     points,
-    hit: week.hit,
     netPoints,
     total,
     playersToStart: countPlayersToStart(details.picks, live, fixtures, players),
-    captain: captain ? name(captain.element) : null,
-    transfers: week.transfers.map((t) => ({ in: name(t.in), out: name(t.out) })),
-    predicted: week.predicted,
-    reason: week.reason,
-    players: buildTeamBreakdown(details, live, fixtures, players, new Map(bootstrap.teams.map((t) => [t.id, t]))).map((p) => ({
-      ...p,
-      name: name(p.id),
-      ownership: Number.parseFloat(players.get(p.id)?.selected_by_percent ?? "0") || 0,
-    })),
     beat: snapshot.managers.filter((m) => m.net_points < netPoints).length,
     managers: snapshot.managers.length,
     levelTable: buildLevelTable(snapshot, since, total),
@@ -567,7 +590,7 @@ export function guestLine(view: BotTeamView): string {
   return `🤖 ${view.teamName} (guest): ${view.netPoints} pts, ahead of ${view.beat} of ${view.managers} managers`;
 }
 
-const LINES: Array<[string, (p: BotTeamView["players"][number]) => boolean]> = [
+const LINES: Array<[string, (p: BotLineup["players"][number]) => boolean]> = [
   ["GK", (p) => p.position <= 11 && p.elementType === 1],
   ["DEF", (p) => p.position <= 11 && p.elementType === 2],
   ["MID", (p) => p.position <= 11 && p.elementType === 3],
@@ -575,28 +598,36 @@ const LINES: Array<[string, (p: BotTeamView["players"][number]) => boolean]> = [
   ["Bench", (p) => p.position > 11],
 ];
 
-/** The team as a Telegram message: with points, or for the reveal just the picks. */
-export function formatBotTeam(view: BotTeamView, reveal = false): string {
+/** Chip, players, transfers and reason: what both messages about the team show. */
+function lineupParts(view: BotLineup, withPoints: boolean): string[] {
   const e = escapeHtml;
-  const player = (p: BotTeamView["players"][number]) =>
-    `${e(p.name)}${p.isCaptain ? " (C)" : p.isViceCaptain ? " (V)" : ""}${reveal ? "" : ` ${p.multiplier > 0 ? p.total : p.rawTotal}`}`;
-  const parts = [
-    reveal
-      ? `🤖 <b>My team for GW${view.gw}</b> — ${e(view.teamName)}`
-      : `🤖 <b>${e(view.teamName)}</b> — GW${view.gw}: ${view.netPoints} pts${view.playersToStart > 0 ? ` (${view.playersToStart} still to play)` : ""}`,
+  const player = (p: BotLineup["players"][number]) =>
+    `${e(p.name)}${p.isCaptain ? " (C)" : p.isViceCaptain ? " (V)" : ""}${withPoints ? ` ${p.multiplier > 0 ? p.total : p.rawTotal}` : ""}`;
+  const moves = [...view.transfers.map((t) => `${e(t.out)} → ${e(t.in)}`), ...(view.hit > 0 ? [`Hit: −${view.hit}`] : [])];
+  return [
+    ...(view.chip ? [`Chip: <b>${e(chipLabel(view.chip))}</b>`] : []),
+    LINES.map(([label, belongs]) => `<b>${label}</b> ${view.players.filter((p) => belongs(p)).map(player).join(", ")}`).join("\n"),
+    ...(view.transfers.length > 0 ? [moves.join("\n")] : []),
+    ...(view.reason ? [e(view.reason)] : []),
   ];
-  if (view.chip) parts.push(`Chip: <b>${e(chipLabel(view.chip))}</b>`);
-  parts.push(LINES.map(([label, belongs]) => `<b>${label}</b> ${view.players.filter((p) => belongs(p)).map(player).join(", ")}`).join("\n"));
-  if (view.transfers.length > 0) {
-    parts.push([...view.transfers.map((t) => `${e(t.out)} → ${e(t.in)}`), ...(view.hit > 0 ? [`Hit: −${view.hit}`] : [])].join("\n"));
-  }
-  if (view.reason) parts.push(e(view.reason));
-  if (reveal) {
-    if (view.predicted !== null) parts.push(`<i>Predicted: ${view.predicted} pts</i>`);
-  } else {
-    parts.push(`Ahead of ${view.beat} of ${view.managers} managers this week. Since GW${view.since}: ${view.total} pts, ${ordinal(levelPlace(view.levelTable))} of ${view.levelTable.length}.`);
-  }
-  return parts.join("\n\n");
+}
+
+/** The team with its points, as a Telegram message. */
+export function formatBotTeam(view: BotTeamView): string {
+  return [
+    `🤖 <b>${escapeHtml(view.teamName)}</b> — GW${view.gw}: ${view.netPoints} pts${view.playersToStart > 0 ? ` (${view.playersToStart} still to play)` : ""}`,
+    ...lineupParts(view, true),
+    `Ahead of ${view.beat} of ${view.managers} managers this week. Since GW${view.since}: ${view.total} pts, ${ordinal(levelPlace(view.levelTable))} of ${view.levelTable.length}.`,
+  ].join("\n\n");
+}
+
+/** Just the picks, for the reveal and until there are points. */
+export function formatBotLineup(view: BotLineup): string {
+  return [
+    `🤖 <b>My team for GW${view.gw}</b> — ${escapeHtml(view.teamName)}`,
+    ...lineupParts(view, false),
+    ...(view.predicted !== null ? [`<i>Predicted: ${view.predicted} pts</i>`] : []),
+  ].join("\n\n");
 }
 
 // --- The tick ---
@@ -649,7 +680,7 @@ export async function tickBotTeam(events: BootstrapEvent[], now: Date, timeoutMs
   try {
     const view = await getBotTeam(await getLeagueSnapshot(latest.id), now);
     if (!view) throw new Error(`No team to show for GW${latest.id}`);
-    await sendMessage(formatBotTeam(view, true));
+    await sendMessage(formatBotLineup(view));
     return "revealed";
   } catch (error) {
     await releaseClaim(claim);

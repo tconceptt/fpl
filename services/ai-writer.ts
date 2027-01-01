@@ -14,6 +14,7 @@ import { leagueConfig } from "@/config/league";
 import { WRITER_MODEL, aiConfigured, anthropic, logAiError, textOf } from "@/lib/ai";
 import { recordSpend, withinBudget, type AiPurpose } from "@/lib/ai-usage";
 import { getState, setState } from "@/lib/bot-state";
+import { dataAsOf } from "@/lib/fpl/old-copies";
 import { buildRecapFacts, type PreviewFacts, type RecapFacts, type RoastFacts } from "@/services/ai-facts";
 import type { RecapInput } from "@/services/recap";
 
@@ -206,7 +207,7 @@ export async function recapStory(input: RecapInput, purpose: AiPurpose, timeoutM
     if (!aiConfigured() || !(await withinBudget(purpose))) return null;
     const facts = buildRecapFacts(input);
     const story = await write("recap", facts, timeoutMs, (text) => missingResults(text, facts));
-    if (story) await setState(storyKey(input.gw), story, STORY_TTL);
+    if (story && !dataAsOf()) await setState(storyKey(input.gw), story, STORY_TTL);
     return story;
   } catch (error) {
     logAiError("recap story", error);
@@ -246,6 +247,6 @@ export function savedPreview(gw: number): Promise<string | null> {
 /** Kept for an hour: long enough that a busy evening costs one request, short enough to follow the scores. */
 export async function writePreview(facts: PreviewFacts, timeoutMs: number): Promise<string | null> {
   const text = await write("preview", facts, timeoutMs);
-  if (text) await setState(previewKey(facts.gameweek), text, PREVIEW_TTL);
+  if (text && !dataAsOf()) await setState(previewKey(facts.gameweek), text, PREVIEW_TTL);
   return text;
 }

@@ -9,6 +9,7 @@
 
 import * as client from "@/lib/fpl/client";
 import { cachedKind } from "@/lib/fpl/cache";
+import { dataAsOf, withOldCopies } from "@/lib/fpl/old-copies";
 import { escapeHtml, isGroupAdmin } from "@/lib/telegram";
 import { chipWindowsFromBootstrap } from "@/lib/chips";
 import { getH2HPage } from "@/services/h2h";
@@ -21,13 +22,14 @@ import { answerQuestion, managersCalled } from "@/services/ai-ask";
 import { MAX_NAME_GUESSES } from "@/services/names";
 import { loadPreviewFacts, loadRoastFacts } from "@/services/ai-facts";
 import { recapStory, savedPreview, writePreview, writeRoast } from "@/services/ai-writer";
-import { botTeamOrNull, formatBotTeam, getBotTeam, guestLine, hiddenBotTeam } from "@/services/bot-team";
+import { botTeamOrNull, formatBotLineup, formatBotTeam, getBotTeam, guestLine, hiddenBotTeam, waitingBotTeam } from "@/services/bot-team";
 import { getStatsData } from "@/app/stats/getStatData";
 import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap";
 import { getSettlement } from "@/services/settled";
 import { getTransferFeed, groupTransfersByManager } from "@/services/transfers";
 import {
   formatChips,
+  formatDataAge,
   formatDeadline,
   formatGwSummary,
   formatH2H,
@@ -251,9 +253,11 @@ async function link(command: "iam" | "thisis", arg: string | null, ctx: CommandC
 
 /** `/botteam`: the bot's own team. A team that is picked but not yet locked in by the deadline stays secret. */
 async function botTeam(): Promise<string> {
+  const waiting = await waitingBotTeam();
+  if (waiting) return `${formatBotLineup(waiting)}\n\n<i>No points yet: FPL hasn't opened the gameweek.</i>`;
   const [view, hidden] = await Promise.all([getLeagueSnapshot().then((s) => getBotTeam(s)), hiddenBotTeam()]);
   const secret = hidden && `My GW${hidden.gw} team is picked. You'll see it after the deadline: ${hidden.deadline}.`;
-  if (view) return [formatBotTeam(view), ...(secret ? [secret] : [])].join("\n\n");
+  if (view) return [formatBotTeam(view) + formatDataAge(dataAsOf()), ...(secret ? [secret] : [])].join("\n\n");
   return secret ?? "Nothing to show yet. My team appears here once FPL opens the gameweek.";
 }
 
@@ -267,7 +271,18 @@ export async function defaultRecapGameweek(): Promise<number | undefined> {
   return settlement.settledGameweeks[settlement.settledGameweeks.length - 1];
 }
 
-export async function handleBotCommand(parsed: ParsedCommand, ctx: CommandContext = NO_CONTEXT): Promise<string> {
+/** Replies whose figures go out of date, so they say so when FPL is down. /ask and /botteam see to it themselves. */
+const SHOWS_FIGURES: ReadonlySet<BotCommand> = new Set(["table", "gw", "h2h", "chips", "transfers", "recap", "winners", "prizes", "preview"]);
+
+/** The reply to a command. While FPL is down it is worked out from the last data it gave. */
+export function handleBotCommand(parsed: ParsedCommand, ctx: CommandContext = NO_CONTEXT): Promise<string> {
+  return withOldCopies(async () => {
+    const text = await runCommand(parsed, ctx);
+    return SHOWS_FIGURES.has(parsed.command) ? text + formatDataAge(dataAsOf()) : text;
+  });
+}
+
+async function runCommand(parsed: ParsedCommand, ctx: CommandContext): Promise<string> {
   switch (parsed.command) {
     case "table": {
       const snapshot = await getLeagueSnapshot();

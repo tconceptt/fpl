@@ -102,8 +102,8 @@ export async function loadPredictionSources(gameweek: number): Promise<Predictio
       return null;
     });
   const [onside, fplCat] = await Promise.all([
-    optional("Onside", cached(`predictions:onside:${gameweek}`, ONSIDE_TTL, async () => parseOnside(await (await get(ONSIDE_URL)).text(), gameweek))),
-    optional("FPL Cat", cached(`predictions:fplcat:${gameweek}`, FPL_CAT_TTL, async () => parseFplCat(await (await get(FPL_CAT_URL)).json(), gameweek))),
+    optional("Onside", cached(`predictions:onside:${gameweek}`, ONSIDE_TTL, async () => parseOnside(await (await get(ONSIDE_URL)).text(), gameweek), { fromFpl: false })),
+    optional("FPL Cat", cached(`predictions:fplcat:${gameweek}`, FPL_CAT_TTL, async () => parseFplCat(await (await get(FPL_CAT_URL)).json(), gameweek), { fromFpl: false })),
   ]);
   return { onside, fplCat };
 }

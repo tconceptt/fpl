@@ -32,6 +32,11 @@ function liveNote(snapshot: LeagueSnapshot): string {
   return "";
 }
 
+/** A last line for figures from before FPL went down; empty when they are up to date. */
+export function formatDataAge(asOf: Date | null): string {
+  return asOf ? `\n\n<i>FPL is down right now, so this is from ${formatEatDate(asOf)}.</i>` : "";
+}
+
 export function formatTable(snapshot: LeagueSnapshot): string {
   const rows = [...snapshot.managers].sort((a, b) => a.rank - b.rank);
   const lines = rows.map(

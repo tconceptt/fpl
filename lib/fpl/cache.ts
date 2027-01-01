@@ -7,6 +7,10 @@
  * failure degrades to fetching upstream (logged once), never to a 500, and
  * a rejected `fn()` is never cached.
  *
+ * Entries outlive their TTL by a week. Past it they count as a miss, but
+ * inside `withOldCopies` (the bot's replies) the old copy is used when FPL
+ * is down or too slow.
+ *
  * TTL selection is centralized here via `cachedKind`/`cachedManyKind` so no
  * call site picks its own TTL (and no two call sites can write the same key
  * with two different TTLs depending on who got there first).
@@ -14,19 +18,39 @@
 
 import { Redis } from "@upstash/redis";
 import { cache as reactCache } from "react";
+import { oldCopies } from "@/lib/fpl/old-copies";
 import { countCacheHit, countCacheMiss } from "@/lib/fpl/telemetry";
 import type { EventStatusRow } from "@/lib/fpl/types";
 import { ttlFor, type LiveState, type TtlKind, type TransfersTtlOptions } from "@/lib/fpl/ttl";
 import * as client from "@/lib/fpl/client";
 
-// Bumped in Phase 2.4 (live payload slimming) so no v1 raw `live` payloads —
-// or anything else cached under the old prefix — are ever read back.
-const KEY_PREFIX = "fpl:v2:";
+// Bump this whenever the stored shape changes, so nothing written under the
+// old one is read back. v3: entries carry their own expiry and outlive it.
+const KEY_PREFIX = "fpl:v3:";
+
+/** How long an entry is kept past its TTL, for when FPL is down. */
+const KEEP_OLD_SECONDS = 7 * 24 * 60 * 60;
+/** With an old copy at hand, how long to wait for FPL before using it. */
+const PATIENCE_MS = 5_000;
+/** Without one, how long to keep trying once FPL is known to be down. */
+const LAST_TRY_MS = 8_000;
+/** Data cached for this long or more was already final, so its age doesn't matter. */
+const FINAL_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Values are wrapped so a legitimately cached `null`/`undefined` is distinguishable from a cache miss. */
 interface Envelope<T> {
   v: T;
+  /** When it was stored and when its TTL ends, in epoch milliseconds. */
+  at: number;
+  exp: number;
 }
+
+function envelope<T>(value: T, ttlSeconds: number): Envelope<T> {
+  const at = Date.now();
+  return { v: value, at, exp: at + ttlSeconds * 1000 };
+}
+
+const isFresh = (entry: Envelope<unknown>) => entry.exp > Date.now();
 
 let redisSingleton: Redis | null | undefined;
 
@@ -61,79 +85,114 @@ function isDynamicServerUsageError(err: unknown): boolean {
 
 // --- In-process fallback store (no Redis configured) ---
 
-interface MemEntry {
-  value: unknown;
-  expiresAt: number;
-}
-
-const memStore = new Map<string, MemEntry>();
+const memStore = new Map<string, Envelope<unknown>>();
 
 function memGet<T>(key: string): Envelope<T> | undefined {
   const entry = memStore.get(key);
   if (!entry) return undefined;
-  if (entry.expiresAt < Date.now()) {
+  if (entry.exp + KEEP_OLD_SECONDS * 1000 < Date.now()) {
     memStore.delete(key);
     return undefined;
   }
-  return entry.value as Envelope<T>;
+  return entry as Envelope<T>;
 }
 
-function memSet<T>(key: string, value: Envelope<T>, ttlSeconds: number): void {
-  memStore.set(key, { value, expiresAt: Date.now() + ttlSeconds * 1000 });
+// --- Old copies, for when FPL is down ---
+
+class TooSlowError extends Error {}
+
+/** `promise`, or a rejection after `ms`. The work itself carries on and may still fill the cache. */
+async function within<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new TooSlowError(`No answer from FPL in ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([promise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** A 404 is an answer, and Next's control-flow error isn't about FPL at all. */
+function meansFplIsDown(err: unknown): boolean {
+  return !(err instanceof client.FplNotFoundError) && !isDynamicServerUsageError(err);
+}
+
+function takeOldCopy<T>(entry: Envelope<T>): T {
+  const scope = oldCopies();
+  if (scope && entry.exp - entry.at < FINAL_TTL_MS) scope.oldest = Math.min(scope.oldest ?? entry.at, entry.at);
+  return entry.v;
+}
+
+/** A fresh value, or the old copy when FPL can't give one and this request accepts that. */
+async function freshOrOld<T>(fetchFresh: () => Promise<T>, old: Envelope<T> | undefined): Promise<T> {
+  const scope = oldCopies();
+  if (!scope) return fetchFresh();
+  if (scope.fplDown) return old ? takeOldCopy(old) : within(fetchFresh(), LAST_TRY_MS);
+  try {
+    return await (old ? within(fetchFresh(), PATIENCE_MS) : fetchFresh());
+  } catch (err) {
+    if (!meansFplIsDown(err)) throw err;
+    scope.fplDown = true;
+    if (!old) throw err;
+    console.warn("[fpl cache] FPL is not answering, using old copies:", err instanceof Error ? err.message : err);
+    return takeOldCopy(old);
+  }
 }
 
 // --- Process-wide single-flight: dedupe concurrent misses for the same key. ---
 
 const inflight = new Map<string, Promise<unknown>>();
 
-async function fetchAndStore<T>(fullKey: string, ttlSeconds: number, fn: () => Promise<T>): Promise<T> {
+async function fetchAndStore<T>(fullKey: string, ttlSeconds: number, fn: () => Promise<T>, fromFpl: boolean): Promise<T> {
   const redis = getRedis();
+  let entry: Envelope<T> | undefined;
 
   if (redis) {
     try {
-      const cachedValue = await redis.get<Envelope<T>>(fullKey);
-      if (cachedValue !== null && cachedValue !== undefined) {
-        countCacheHit();
-        return cachedValue.v;
-      }
+      entry = (await redis.get<Envelope<T>>(fullKey)) ?? undefined;
     } catch (err) {
       if (isDynamicServerUsageError(err)) throw err;
       warnRedisFailure(err);
     }
   } else {
-    const cachedValue = memGet<T>(fullKey);
-    if (cachedValue !== undefined) {
-      countCacheHit();
-      return cachedValue.v;
-    }
+    entry = memGet<T>(fullKey);
+  }
+  if (entry && isFresh(entry)) {
+    countCacheHit();
+    return entry.v;
   }
 
   countCacheMiss();
-  // Never cache a rejection — let it propagate so callers see the real error.
-  const fresh = await fn();
-
-  if (redis) {
-    try {
-      await redis.set(fullKey, { v: fresh } satisfies Envelope<T>, { ex: ttlSeconds });
-    } catch (err) {
-      if (isDynamicServerUsageError(err)) throw err;
-      warnRedisFailure(err);
+  const refresh = async () => {
+    // Never cache a rejection — let it propagate so callers see the real error.
+    const fresh = await fn();
+    if (redis) {
+      try {
+        await redis.set(fullKey, envelope(fresh, ttlSeconds), { ex: ttlSeconds + KEEP_OLD_SECONDS });
+      } catch (err) {
+        if (isDynamicServerUsageError(err)) throw err;
+        warnRedisFailure(err);
+      }
+    } else {
+      memStore.set(fullKey, envelope(fresh, ttlSeconds));
     }
-  } else {
-    memSet(fullKey, { v: fresh }, ttlSeconds);
-  }
-
-  return fresh;
+    return fresh;
+  };
+  return fromFpl ? freshOrOld(refresh, entry) : refresh();
 }
 
-function dedupedFetch<T>(fullKey: string, ttlSeconds: number, fn: () => Promise<T>): Promise<T> {
-  const existing = inflight.get(fullKey);
+function dedupedFetch<T>(fullKey: string, ttlSeconds: number, fn: () => Promise<T>, fromFpl: boolean): Promise<T> {
+  // A reply that may use old copies shares only with itself: others must not get one unawares.
+  const flights = oldCopies()?.inflight ?? inflight;
+  const existing = flights.get(fullKey);
   if (existing) return existing as Promise<T>;
 
-  const promise = fetchAndStore(fullKey, ttlSeconds, fn).finally(() => {
-    inflight.delete(fullKey);
+  const promise = fetchAndStore(fullKey, ttlSeconds, fn, fromFpl).finally(() => {
+    flights.delete(fullKey);
   });
-  inflight.set(fullKey, promise);
+  flights.set(fullKey, promise);
   return promise;
 }
 
@@ -144,20 +203,80 @@ function dedupedFetch<T>(fullKey: string, ttlSeconds: number, fn: () => Promise<
 const getRequestMemo = reactCache(() => new Map<string, Promise<unknown>>());
 
 /**
- * Read-through cache: `key` is prefixed with `fpl:v1:`, values are JSON.
+ * Read-through cache: `key` is prefixed with `KEY_PREFIX`, values are JSON.
  * Concurrent misses for the same key are deduped process-wide, and a single
- * request never reads the same key from Redis twice.
+ * request never reads the same key from Redis twice. Pass `fromFpl: false`
+ * for data from elsewhere, whose failures say nothing about FPL.
  */
-export async function cached<T>(key: string, ttlSeconds: number, fn: () => Promise<T>): Promise<T> {
+export async function cached<T>(key: string, ttlSeconds: number, fn: () => Promise<T>, opts: { fromFpl?: boolean } = {}): Promise<T> {
   const fullKey = KEY_PREFIX + key;
   const memo = getRequestMemo();
 
   const existing = memo.get(fullKey);
   if (existing) return existing as Promise<T>;
 
-  const promise = dedupedFetch(fullKey, ttlSeconds, fn);
+  const promise = dedupedFetch(fullKey, ttlSeconds, fn, opts.fromFpl ?? true);
   memo.set(fullKey, promise);
   return promise;
+}
+
+async function storeMany<T>(values: Map<string, T>, ttlSeconds: number): Promise<void> {
+  // A `fetchMissing` that resolves everything to nothing to write — e.g.
+  // every entry in the batch 404s, as happens for an out-of-range gameweek —
+  // must not touch Redis at all: an empty pipeline throws on `.exec()`, which
+  // would otherwise be misreported as a Redis failure and (once) suppress the
+  // real warning for the rest of the process.
+  if (values.size === 0) return;
+  const redis = getRedis();
+  if (!redis) {
+    for (const [key, value] of values) memStore.set(KEY_PREFIX + key, envelope(value, ttlSeconds));
+    return;
+  }
+  try {
+    const pipeline = redis.pipeline();
+    for (const [key, value] of values) {
+      pipeline.set(KEY_PREFIX + key, envelope(value, ttlSeconds), { ex: ttlSeconds + KEEP_OLD_SECONDS });
+    }
+    await pipeline.exec();
+  } catch (err) {
+    if (isDynamicServerUsageError(err)) throw err;
+    warnRedisFailure(err);
+  }
+}
+
+/**
+ * `freshOrOld` for a batch. Callers leave out the keys they couldn't fetch
+ * rather than fail, so a key that is missing from the result but has an old
+ * copy counts as a failure.
+ */
+async function freshOrOldMany<T>(
+  keys: string[],
+  fetchFresh: (keys: string[]) => Promise<Map<string, T>>,
+  old: Map<string, Envelope<T>>
+): Promise<Map<string, T>> {
+  const scope = oldCopies();
+  if (!scope) return fetchFresh(keys);
+
+  const toFetch = scope.fplDown ? keys.filter((key) => !old.has(key)) : keys;
+  let result = new Map<string, T>();
+  if (toFetch.length > 0) {
+    try {
+      const fetching = fetchFresh(toFetch);
+      if (scope.fplDown) result = new Map(await within(fetching, LAST_TRY_MS));
+      else result = new Map(await (old.size > 0 ? within(fetching, PATIENCE_MS) : fetching));
+    } catch (err) {
+      if (!meansFplIsDown(err)) throw err;
+      scope.fplDown = true;
+      if (old.size === 0 && !(err instanceof TooSlowError)) throw err;
+    }
+  }
+  for (const key of keys) {
+    const entry = old.get(key);
+    if (result.has(key) || !entry) continue;
+    scope.fplDown = true;
+    result.set(key, takeOldCopy(entry));
+  }
+  return result;
 }
 
 /**
@@ -202,68 +321,43 @@ export async function cachedMany<T>(
     try {
       const redis = getRedis();
       let missingKeys: string[] = [];
+      const old = new Map<string, Envelope<T>>();
+      const place = (key: string, entry: Envelope<T> | null | undefined) => {
+        if (entry && isFresh(entry)) {
+          batchResult.set(key, entry.v);
+          countCacheHit();
+          return;
+        }
+        if (entry) old.set(key, entry);
+        missingKeys.push(key);
+      };
 
       if (redis) {
         const fullKeys = toFetch.map((k) => KEY_PREFIX + k);
         try {
           const values = await redis.mget<Array<Envelope<T> | null>>(...fullKeys);
-          values.forEach((value, i) => {
-            if (value !== null && value !== undefined) {
-              batchResult.set(toFetch[i], value.v);
-              countCacheHit();
-            } else {
-              missingKeys.push(toFetch[i]);
-            }
-          });
+          values.forEach((value, i) => place(toFetch[i], value));
         } catch (err) {
           if (isDynamicServerUsageError(err)) throw err;
           warnRedisFailure(err);
           missingKeys = [...toFetch];
         }
       } else {
-        for (const key of toFetch) {
-          const cachedValue = memGet<T>(KEY_PREFIX + key);
-          if (cachedValue !== undefined) {
-            batchResult.set(key, cachedValue.v);
-            countCacheHit();
-          } else {
-            missingKeys.push(key);
-          }
-        }
+        for (const key of toFetch) place(key, memGet<T>(KEY_PREFIX + key));
       }
 
       if (missingKeys.length > 0) {
         countCacheMiss(missingKeys.length);
-        const fresh = await fetchMissing(missingKeys);
-
-        for (const [key, value] of fresh) {
-          batchResult.set(key, value);
-        }
-
-        // A `fetchMissing` that resolves everything to nothing to write —
-        // e.g. every entry in the batch 404s, as happens for an
-        // out-of-range gameweek — must not touch Redis at all: an empty
-        // pipeline throws on `.exec()`, which would otherwise be
-        // misreported as a Redis failure and (once) suppress the real
-        // warning for the rest of the process.
-        if (fresh.size > 0) {
-          if (redis) {
-            try {
-              const pipeline = redis.pipeline();
-              for (const [key, value] of fresh) {
-                pipeline.set(KEY_PREFIX + key, { v: value } satisfies Envelope<T>, { ex: ttlSeconds });
-              }
-              await pipeline.exec();
-            } catch (err) {
-              if (isDynamicServerUsageError(err)) throw err;
-              warnRedisFailure(err);
-            }
-          } else {
-            for (const [key, value] of fresh) {
-              memSet(KEY_PREFIX + key, { v: value }, ttlSeconds);
-            }
-          }
-        }
+        const fresh = await freshOrOldMany(
+          missingKeys,
+          async (keysToFetch) => {
+            const fetched = await fetchMissing(keysToFetch);
+            await storeMany(fetched, ttlSeconds);
+            return fetched;
+          },
+          old
+        );
+        for (const [key, value] of fresh) batchResult.set(key, value);
       }
 
       resolveBatch();

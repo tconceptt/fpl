@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetMemoryClaims } from "@/lib/bot-state";
 import type { BootstrapEvent, BootstrapPlayer, Fixture, LiveGameweekData } from "@/lib/fpl/types";
-import { buildLevelTable, carryOver, formatBotTeam, levelPlace, ordinal, resolveWeek, startedWeeks, toWeek, type BotTeamView, type BotWeek } from "@/services/bot-team";
+import { buildLevelTable, carryOver, formatBotLineup, formatBotTeam, levelPlace, ordinal, resolveWeek, startedWeeks, toWeek, type BotTeamView, type BotWeek } from "@/services/bot-team";
 import {
   SQUAD_BUDGET,
   WEEK_WEIGHTS,
@@ -286,7 +286,7 @@ describe("the level table and messages", () => {
       teamName: "Shapata", gw: 19, since: 19, chip: "bboost", netPoints: 60, hit: 0, total: 60, playersToStart: 3, predicted: 78.9, reason: "Fifteen starters.",
       transfers: [], beat: 1, managers: 2, levelTable: buildLevelTable(snapshot, 19, 60), players: [player(1, 1, 1), player(2, 11, 4), player(3, 12, 1)],
     } as unknown as BotTeamView;
-    const reveal = formatBotTeam(view, true);
+    const reveal = formatBotLineup(view);
     expect(reveal).toContain("My team for GW19");
     expect(reveal).toContain("<b>FWD</b> A&amp;2 (C)\n");
     expect(reveal).toContain("Bench Boost");
