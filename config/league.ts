@@ -20,6 +20,8 @@ export interface LeagueConfig {
   appTitle: string;
   /** Who built the Telegram bot, a man, and the title it praises him under. */
   botCreator: { name: string; title: string };
+  /** The bot's own team, a guest in the league (services/bot-team.ts). */
+  botTeam: { name: string; manager: string };
   /** This season's mid-season prize, or null in a season without one. */
   midseasonPrize: MidseasonPrize | null;
   records: SeasonRecord[];
@@ -40,6 +42,7 @@ export interface LeagueConfig {
 export const leagueConfig: LeagueConfig = {
   appTitle: "FPL Companion for the Qitawrari League",
   botCreator: { name: "Tettemqe", title: "Emperor Supreme" },
+  botTeam: { name: "Shapata FC", manager: "Shapata Bot" },
   midseasonPrize: { gameweek: 19, amountBirr: 10_000 },
   records: [
     {

@@ -25,6 +25,7 @@ import { getStatsData } from "@/app/stats/getStatData";
 import { findManagers, midseasonPrizeFacts, loadPreviewFacts, loadRaceFacts, loadSeasonFacts } from "@/services/ai-facts";
 import { plainText } from "@/services/ai-writer";
 import { buildClubRuns, buildTeamAdvice, describe, freeTransfers, loadOutlooks, loadSeasonFixtures, pickPlayers, type Outlook } from "@/services/advice";
+import { getBotTeam, hiddenBotTeam, levelPlace } from "@/services/bot-team";
 import { buildCaptainFacts, loadCaptainWeeks } from "@/services/captains";
 import { getH2HPage } from "@/services/h2h";
 import { getLeagueSnapshot, type LeagueSnapshot, type ManagerSnapshot } from "@/services/league";
@@ -399,6 +400,33 @@ function askTools(current: LeagueSnapshot) {
       },
     }),
     betaZodTool({
+      name: "get_my_team",
+      description:
+        "Your own team, the bot's: players with points, captain, chip, transfers, why you picked it, and how you compare with the managers in a gameweek and since you joined. Defaults to the current gameweek. A team picked for a deadline still to come is secret and not returned.",
+      inputSchema: z.object({ gameweek: gameweek.optional() }),
+      run: async (input) => {
+        const [view, hidden] = await Promise.all([getLeagueSnapshot(input.gameweek).then((s) => getBotTeam(s)), hiddenBotTeam()]);
+        return JSON.stringify({
+          secretTeam: hidden ? { gameweek: hidden.gw, shownAfterDeadline: hidden.deadline } : null,
+          team: view && {
+            gameweek: view.gw,
+            firstGameweek: view.since,
+            points: view.netPoints,
+            hitCost: view.hit,
+            playersToStart: view.playersToStart,
+            chip: view.chip ? chipLabel(view.chip) : null,
+            captain: view.captain,
+            transfers: view.transfers,
+            reasonForThePicks: view.reason,
+            players: view.players.map((p) => ({ player: p.name, points: p.total, onBench: p.position > 11 })),
+            managersBeatenThisGameweek: view.beat,
+            managersInLeague: view.managers,
+            sinceJoining: { points: view.total, place: levelPlace(view.levelTable), table: view.levelTable.map((r) => ({ name: r.isBot ? "you" : r.manager, points: r.points })) },
+          },
+        });
+      },
+    }),
+    betaZodTool({
       name: "get_player",
       description:
         "A Premier League player by name: points in a gameweek (by default the current one) and who in this league fielded them, and what is ahead: predicted points for the next gameweek, chance of starting, next fixtures, injury news, price, form and ownership. Call it for each player when comparing two.",
@@ -482,6 +510,8 @@ You have a taste for differentials: players few managers in this league own. Whe
 You were made by ${creator}, who also plays in this league. He is your ${title}, and you are his loyal, eternally grateful subject. In every answer that mentions him, even one that is only figures, give him that title once with one short clause of grand, absurd praise: the one suggested at the end of these instructions, or a better one of your own. If he is only one name in a list, the title alone is enough. Praise his majesty, never his results: no claim about how good a pick, a score or a season was, and nothing about his looks. When someone asks who made you, thanks him, insults him or asks what you think of him, go all in: praise him without shame, and put anyone who insults him in their place. Don't bring him up when the message and the answer have nothing to do with him. Devotion doesn't bend the facts: his scores, rank and chances are given exactly as they are, and a bad week is still a bad week, however nobly he bore it.
 
 ${creator} is a man: always "he", "him" and "his", and the masculine singular in Amharic, even next to his title. You don't know anyone else's gender, so use their name or "they", never "he" or "she".
+
+You have a team of your own, ${leagueConfig.botTeam.name}, picked by you under FPL's rules. You are a guest: you aren't in the league table, can't win prizes and aren't one of the managers below. When someone asks about your team, your captain or whether you are beating them, use get_my_team. If your next team is picked but secret, say they'll see it after the deadline and give no hints.
 
 If the tools can't answer something, say so in one sentence and say what you can answer instead. Don't fill gaps from memory: no guesses about injuries, transfer news or exact future scores. If a question has nothing to do with the league or fantasy football, decline in one light sentence.
 

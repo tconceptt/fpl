@@ -1,6 +1,6 @@
 # Qitawrari League FPL companion
 
-A Next.js app for a 14-manager Fantasy Premier League mini-league: live table, gameweek stats, head-to-head, effective ownership, chips, transfers, and a Telegram bot that answers commands and posts a deadline reminder and a gameweek recap on its own.
+A Next.js app for a 14-manager Fantasy Premier League mini-league: live table, gameweek stats, head-to-head, effective ownership, chips, transfers, and a Telegram bot that answers commands and posts a deadline reminder and a gameweek recap on its own. The bot also runs a guest team of its own (`/bot`).
 
 Runs on Vercel Hobby, Upstash Redis (free tier) for the shared FPL cache and bot state, and a GitHub Actions cron for the bot's scheduler. See `docs/PLAN.md` for the season plan and `docs/BOT.md` for the bot setup.
 

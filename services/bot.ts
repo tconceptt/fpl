@@ -20,6 +20,7 @@ import { answerQuestion, managersCalled } from "@/services/ai-ask";
 import { MAX_NAME_GUESSES } from "@/services/names";
 import { findManagers, loadPreviewFacts, loadRoastFacts } from "@/services/ai-facts";
 import { recapStory, savedPreview, writePreview, writeRoast } from "@/services/ai-writer";
+import { botTeamOrNull, formatBotTeam, getBotTeam, guestLine, hiddenBotTeam } from "@/services/bot-team";
 import { getStatsData } from "@/app/stats/getStatData";
 import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap";
 import { getSettlement } from "@/services/settled";
@@ -38,7 +39,7 @@ import {
   helpText,
 } from "@/services/bot-replies";
 
-export const BOT_COMMANDS = ["table", "gw", "h2h", "chips", "transfers", "recap", "winners", "prizes", "deadline", "ask", "roast", "preview", "help", "start"] as const;
+export const BOT_COMMANDS = ["table", "gw", "h2h", "chips", "transfers", "recap", "winners", "prizes", "deadline", "ask", "roast", "preview", "botteam", "help", "start"] as const;
 export type BotCommand = (typeof BOT_COMMANDS)[number];
 
 export interface ParsedCommand {
@@ -186,6 +187,14 @@ async function ask(question: string | null, ctx: CommandContext, chat: boolean):
   return chat ? escapeHtml(answer) : formatAiReply(answer);
 }
 
+/** `/botteam`: the bot's own team. A team that is picked but not yet locked in by the deadline stays secret. */
+async function botTeam(): Promise<string> {
+  const [view, hidden] = await Promise.all([getLeagueSnapshot().then((s) => getBotTeam(s)), hiddenBotTeam()]);
+  const secret = hidden && `My GW${hidden.gw} team is picked. You'll see it after the deadline: ${hidden.deadline}.`;
+  if (view) return [formatBotTeam(view), ...(secret ? [secret] : [])].join("\n\n");
+  return secret ?? "Nothing to show yet. My team appears here once FPL opens the gameweek.";
+}
+
 /**
  * The gameweek `/recap` means with no argument: the latest settled one —
  * the current gameweek once its last match has been played, else the one
@@ -200,7 +209,8 @@ export async function handleBotCommand(parsed: ParsedCommand, ctx: CommandContex
   switch (parsed.command) {
     case "table": {
       const snapshot = await getLeagueSnapshot();
-      return formatTable(snapshot);
+      const guest = await botTeamOrNull(snapshot);
+      return [formatTable(snapshot), ...(guest ? [escapeHtml(guestLine(guest))] : [])].join("\n\n");
     }
     case "gw": {
       const snapshot = await getLeagueSnapshot();
@@ -261,6 +271,8 @@ export async function handleBotCommand(parsed: ParsedCommand, ctx: CommandContex
       return roast(parsed.arg, ctx);
     case "preview":
       return preview(ctx);
+    case "botteam":
+      return botTeam();
     case "help":
     case "start":
       return helpText();

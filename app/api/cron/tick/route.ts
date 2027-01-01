@@ -2,7 +2,7 @@
  * The 5-minute tick (Phase 5.5), called by .github/workflows/tick.yml with
  * `Authorization: Bearer $CRON_SECRET`. Idempotent checks — the deadline
  * reminder, the final-whistle recap and the manager of the month that
- * follows a month's last recap — each guarded by a Redis `SET NX` claim so
+ * follows a month's last recap, and the bot's own team — each guarded by a Redis `SET NX` claim so
  * overlapping or repeated ticks never double-post.
  * Everything it reads is the same cached data the pages use. An FPL outage
  * answers 200 with `ok: false`, never 502, so external schedulers don't
@@ -23,6 +23,7 @@ import { recapStory, storyKey } from "@/services/ai-writer";
 import { buildRecap, getRecapInput, recapToTelegramHtml } from "@/services/recap";
 import { saveChanges, saveRecord } from "@/services/score-changes";
 import { decideTick, diffScores, formatScoreChanges, type StoredScores } from "@/services/tick";
+import { tickBotTeam, type BotTeamOutcome } from "@/services/bot-team";
 import { findCurrentEvent, fixturesAllPlayed } from "@/services/settled";
 
 export const maxDuration = 60;
@@ -35,6 +36,9 @@ const PROVISIONAL_TTL = 30 * 24 * 60 * 60;
 /** How far into the run the AI story may still be writing; the rest is for sending and the later checks. */
 const STORY_DEADLINE_MS = 40_000;
 const MIN_STORY_MS = 5_000;
+/** The bot's own team needs up to this long with Claude, and some time to work out its options; a busy tick leaves it to the next one. */
+const TEAM_AI_MS = 25_000;
+const TEAM_LATEST_START_MS = 15_000;
 
 /**
  * Store the provisional scores at the final whistle (once), and once FPL
@@ -212,6 +216,16 @@ export async function GET(request: Request) {
         scoreCheck = "failed";
       }
 
+      let botTeam: BotTeamOutcome = "not-due";
+      if (Date.now() - now.getTime() < TEAM_LATEST_START_MS) {
+        try {
+          botTeam = await tickBotTeam(bootstrap.events, now, TEAM_AI_MS);
+        } catch (error) {
+          console.error("The bot's own team failed:", error);
+          botTeam = "failed";
+        }
+      }
+
       logTelemetry("/api/cron/tick");
       return NextResponse.json({
         now: now.toISOString(),
@@ -221,6 +235,7 @@ export async function GET(request: Request) {
         recap,
         monthAward,
         scoreCheck,
+        botTeam,
       });
     } catch (error) {
       // Deliberately 200, not 502: FPL goes down for maintenance most

@@ -297,6 +297,7 @@ export function helpText(): string {
     "/deadline — the next deadline",
     "/preview — what to watch in the coming gameweek",
     "/ask [question] — ask anything about the league, or get advice for the next gameweeks. Mentioning me works too",
+    "/botteam — my own team and how it is doing",
     "/roast [name] — a roast, by default for the last Qitawrari of the week",
     `Chip labels: ${chipDisplayOrder.map((n) => `${CHIP_ABBR[n]} ${chipLabel(n)}`).join(", ")}`,
     'Predicted points: <a href="https://fplcat.com">FPL Cat model</a> and <a href="https://onsidearena.com">Onside</a>',

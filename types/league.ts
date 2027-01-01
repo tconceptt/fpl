@@ -28,6 +28,21 @@ export interface GameweekStanding {
   h2h_rank?: number;
 }
 
+/** The bot's own team, shown under the table: a guest, so it has no rank. */
+export interface GuestStanding {
+  teamName: string;
+  managerName: string;
+  gw: number;
+  since: number;
+  netPoints: number;
+  total: number;
+  chip: string | null;
+  captain: string | null;
+  playersToStart: number;
+  beat: number;
+  managers: number;
+}
+
 export interface RankMovement {
   icon: LucideIcon;
   color: string;

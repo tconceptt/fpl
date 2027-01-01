@@ -7,6 +7,7 @@
 
 import { NextResponse } from "next/server";
 import { getLeagueSnapshot, toStandings } from "@/services/league";
+import { botTeamOrNull, toGuestStanding } from "@/services/bot-team";
 import { resolveTtl } from "@/lib/fpl/cache";
 import { withUpstreamCounter, logTelemetry } from "@/lib/fpl/telemetry";
 import {
@@ -34,6 +35,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ gw:
       }
 
       const snapshot = await getLeagueSnapshot(gw);
+      const guest = toGuestStanding(await botTeamOrNull(snapshot));
       const ttl = await resolveTtl("picks");
       logTelemetry(path);
 
@@ -44,6 +46,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ gw:
           selectedGameweek: snapshot.selectedGameweek,
           liveState: snapshot.liveState,
           standings: toStandings(snapshot),
+          guest,
         },
         { headers: { "Cache-Control": cacheControlHeader(ttl) } }
       );

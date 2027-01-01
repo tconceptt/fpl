@@ -1,6 +1,6 @@
 # Telegram bot
 
-The bot answers commands in the league group and sends at most four messages on its own: a deadline reminder inside the last 30 minutes, a recap at the final whistle of the last fixture, the manager of the month right after the recap of a month's last gameweek, and — only if anything differs — a list of score changes, with the players behind them, once FPL has finalised the gameweek (auto-subs, bonus or dubious-goals corrections). Everything else is on command.
+The bot answers commands in the league group and sends at most five messages on its own: a deadline reminder inside the last 30 minutes, its own team once the deadline has passed, a recap at the final whistle of the last fixture, the manager of the month right after the recap of a month's last gameweek, and — only if anything differs — a list of score changes, with the players behind them, once FPL has finalised the gameweek (auto-subs, bonus or dubious-goals corrections). Everything else is on command.
 
 A gameweek counts the moment its last match is played, not when FPL flips `data_checked` (which can be a day later): until then scores come from live data with auto-subs and the vice-captain swap applied on our side, and the tick keeps a copy of those provisional scores to compare against FPL's final figures. Times are East Africa Time with a 12-hour clock.
 
@@ -18,6 +18,7 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 | `/prizes` | Manager of the month for every finished month, and the chip master leaderboard with each chip's points |
 | `/deadline` | The next deadline in EAT, with time remaining |
 | `/preview` | The coming gameweek: a short written preview, the H2H fixtures, form, and unused chips that expire at the deadline |
+| `/botteam` | The bot's own team: points, captain, chip, transfers, why it picked them, and its place since it joined |
 | `/ask [question]` | An answer to any question about the league, or advice about the gameweeks to come |
 | A reply to any of the bot's messages, or a mention of it | A short reply in the group's own tone, with no command needed |
 | `/roast [name]` | A roast of that manager (`me` works too); with no name, whoever scored lowest in the latest finished gameweek |
@@ -42,6 +43,17 @@ A gameweek counts the moment its last match is played, not when FPL flips `data_
 - **Models.** Claude Opus 5.6 writes, Claude Haiku 5.5 answers `/ask` (`lib/ai.ts`). Replies without a command use Claude Sonnet 5.6, which is wittier but costs about 2 cents each, until half the month's budget is spent; after that they use Haiku too.
 - **Limits.** 10 AI requests per person and 60 for the group per day, and a monthly spending limit of $3 (`AI_MONTHLY_BUDGET_USD` changes it). The last $0.50 is kept for recaps. See `lib/ai-usage.ts`. The limit is the bot's own estimate, checked before each request, so set a spend limit in the Claude Console too.
 - **Privacy.** Only text addressed to the bot is sent to Anthropic: the question, and the bot's own message if it is a reply to one. Other people's messages, Telegram names and ids are not. League data (names, team names, scores) is.
+
+## The bot's own team
+
+The bot runs a team of its own, Shapata FC (`botTeam` in `config/league.ts`), from GW19 of 26/27. It lives only in this app: FPL's terms allow one registration per person and no automated access, so there is no FPL account behind it. It is a guest. It never enters the league snapshot, so prizes, records, ownership and the H2H are untouched.
+
+- **Rules.** £100.0m for the first squad, at most three players per club, one free transfer a week saved up to five, 4 points for each extra one, half the profit on a sale, and each chip once per half of the season. The first team can't use a Wildcard or Free Hit.
+- **Picking.** In the last hour before a deadline the tick works out the best legal plans (`services/bot-team-plan.ts`): predicted points for the coming gameweek, and an estimate from fixtures and points per match for the three after it. Claude picks one of them and the captain, and writes the reason. Without Claude the best-rated plan is used. If no tick gets through before the deadline, last week's team plays on.
+- **Chips.** Code decides when a chip may be played: its gain has to clear a bar that drops over the last six gameweeks of each half.
+- **Secrecy.** The team is saved before the deadline and shown only after it, in the group, on `/bot` and under the league table.
+- **Scoring.** Live points with the same auto-subs as everyone else, stored for good once FPL finalises the gameweek.
+- **State.** One Redis document a season, `bot:v1:team:2026` for 26/27. If it is lost the bot stops playing rather than starting a new team by itself. `decideBotTeam(new Date(), 60_000, true)` picks a first team.
 
 ## One-time setup
 

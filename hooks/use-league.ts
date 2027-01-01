@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { GameweekStanding } from "@/types/league";
+import type { GameweekStanding, GuestStanding } from "@/types/league";
 
 export interface LeagueApiResponse {
   leagueName: string;
@@ -9,6 +9,7 @@ export interface LeagueApiResponse {
   selectedGameweek: number;
   liveState: string;
   standings: GameweekStanding[];
+  guest?: GuestStanding | null;
 }
 
 /**

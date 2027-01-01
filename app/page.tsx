@@ -1,6 +1,7 @@
 import { DashboardLayout } from "@/components/layout/dashboard-layout";
 import { LeagueTable } from "@/components/league-table/league-table";
 import { getLeagueSnapshot, InvalidGameweekError, toStandings, type LeagueSnapshot } from "@/services/league";
+import { botTeamOrNull, toGuestStanding } from "@/services/bot-team";
 import { notFound } from "next/navigation";
 import { resolveGwParam, type GwSearchParams } from "@/lib/gw-param";
 import { withUpstreamCounter, logTelemetry } from "@/lib/fpl/telemetry";
@@ -50,6 +51,7 @@ export default async function LeaguePage({
   }
 
   const standings = toStandings(snapshot);
+  const guest = toGuestStanding(await botTeamOrNull(snapshot));
 
   return (
     <DashboardLayout>
@@ -60,6 +62,7 @@ export default async function LeaguePage({
           selectedGameweek: snapshot.selectedGameweek,
           liveState: snapshot.liveState,
           standings,
+          guest,
         }}
       />
     </DashboardLayout>

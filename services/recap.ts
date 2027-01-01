@@ -19,6 +19,7 @@ import { chipLabel } from "@/lib/chips";
 import { escapeHtml } from "@/lib/telegram";
 import { buildLivePointsMap, resolveProvisionalPicks, type LivePointsMap } from "@/services/fpl-live";
 import { buildH2HMatchups, type H2HMatchup } from "@/services/h2h";
+import { botTeamOrNull, guestLine } from "@/services/bot-team";
 import { fetchPicks, getLeagueSnapshot, type LeagueSnapshot } from "@/services/league";
 import { midseasonAnnouncement } from "@/services/midseason";
 import { getSettlement } from "@/services/settled";
@@ -52,6 +53,8 @@ export interface RecapInput {
   matchups: H2HMatchup[];
   /** True while the gameweek's matches are still being played. */
   provisional: boolean;
+  /** One line on how the bot's own team did (services/bot-team.ts). It is a guest, so it isn't in `managers`. */
+  guest?: string | null;
 }
 
 export interface RecapSection {
@@ -65,6 +68,8 @@ export interface Recap {
   provisional: boolean;
   /** The mid-season prize announcement, in that one gameweek's recap. Also the first of `sections`. */
   prize: RecapSection | null;
+  /** How the bot's own team did. Also the last of `sections`. */
+  guest: RecapSection | null;
   sections: RecapSection[];
 }
 
@@ -156,7 +161,7 @@ function topThree(managers: RecapManager[]): RecapSection {
 export function buildRecap(input: RecapInput): Recap {
   const sections: RecapSection[] = [];
   if (input.managers.length === 0) {
-    return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, prize: null, sections: [{ title: "The week", lines: ["No scores yet"] }] };
+    return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, prize: null, guest: null, sections: [{ title: "The week", lines: ["No scores yet"] }] };
   }
 
   // Never while matches are on: the leader can still change.
@@ -171,15 +176,17 @@ export function buildRecap(input: RecapInput): Recap {
   if (thrashing) sections.push(thrashing);
   sections.push(benchWaste(input.managers));
   sections.push(topThree(input.managers));
+  const guest = input.guest ? { title: "My team", lines: [input.guest] } : null;
+  if (guest) sections.push(guest);
 
-  return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, prize, sections };
+  return { gw: input.gw, leagueName: input.leagueName, provisional: input.provisional, prize, guest, sections };
 }
 
-/** `story` is the AI-written match report (services/ai-writer.ts). It replaces the sections, except the prize; without one they are the message. */
+/** `story` is the AI-written match report (services/ai-writer.ts). It replaces the sections, except the prize and the bot's own team; without one they are the message. */
 export function recapToTelegramHtml(recap: Recap, story: string | null = null): string {
   const parts = [`<b>Gameweek ${recap.gw} recap</b> — ${escapeHtml(recap.leagueName)}`];
   const render = (section: RecapSection) => `<b>${escapeHtml(section.title)}</b>\n${section.lines.map(escapeHtml).join("\n")}`;
-  if (story) return [...parts, ...(recap.prize ? [render(recap.prize)] : []), escapeHtml(story)].join("\n\n");
+  if (story) return [...parts, ...(recap.prize ? [render(recap.prize)] : []), escapeHtml(story), ...(recap.guest ? [render(recap.guest)] : [])].join("\n\n");
   parts.push(...recap.sections.map(render));
   if (recap.provisional) parts.push("<i>Gameweek still in play — scores can move.</i>");
   return parts.join("\n\n");
@@ -255,13 +262,14 @@ export async function getRecapInput(gw?: number): Promise<RecapInput> {
   const entries = snapshot.managers.map((m) => m.entry);
   const h2hLeagueId = process.env.FPL_H2H_LEAGUE_ID;
 
-  const [bootstrap, settlement, live, fixtures, picks, feed, matches] = await Promise.all([
+  const [bootstrap, settlement, live, fixtures, picks, feed, guest, matches] = await Promise.all([
     cachedKind("bootstrap", "bootstrap", () => client.bootstrap()),
     getSettlement(),
     cachedKind("live", `live:${selected}`, () => client.live(selected)),
     cachedKind("fixtures", `fixtures:${selected}`, () => client.fixtures(selected)),
     fetchPicks(entries, selected),
     getTransferFeed(selected),
+    botTeamOrNull(snapshot),
     h2hLeagueId
       ? cachedKind("h2h", `h2h-matches:${h2hLeagueId}:${selected}`, () => client.h2hMatches(h2hLeagueId, selected)).catch(
           (error) => {
@@ -276,16 +284,19 @@ export async function getRecapInput(gw?: number): Promise<RecapInput> {
   // whistle bonus is in and the numbers are what the league counts.
   const provisional = !settlement.settledGameweeks.includes(selected);
 
-  return recapInputFromSnapshot(
-    snapshot,
-    picks,
-    live,
-    fixtures,
-    new Map(bootstrap.elements.map((p) => [p.id, p])),
-    groupTransfersByManager(feed.rows),
-    buildH2HMatchups(matches, snapshot.managers),
-    provisional
-  );
+  return {
+    ...recapInputFromSnapshot(
+      snapshot,
+      picks,
+      live,
+      fixtures,
+      new Map(bootstrap.elements.map((p) => [p.id, p])),
+      groupTransfersByManager(feed.rows),
+      buildH2HMatchups(matches, snapshot.managers),
+      provisional
+    ),
+    guest: guest && guestLine(guest),
+  };
 }
 
 export async function getRecap(gw?: number): Promise<Recap> {

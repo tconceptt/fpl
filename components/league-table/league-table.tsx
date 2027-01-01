@@ -4,8 +4,8 @@ import Link from "next/link";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatPoints } from "@/lib/fpl";
 import { cn } from "@/lib/utils";
-import { Trophy, Star, ArrowDownUp, ChevronUp, ChevronDown, Loader2 } from "lucide-react";
-import { GameweekStanding } from "@/types/league";
+import { Bot, Trophy, Star, ArrowDownUp, ChevronUp, ChevronDown, Loader2 } from "lucide-react";
+import { GameweekStanding, GuestStanding } from "@/types/league";
 import { RankMovement } from "@/components/ui/rank-movement";
 import { ChipBadge } from "@/components/ui/chip-badge";
 import { getChipInfo } from "@/lib/chip-info";
@@ -156,8 +156,45 @@ export function LeagueTable({ initial, className }: LeagueTableProps) {
             <FullView standings={sortedStandings} selectedGameweek={gw} />
           )}
         </div>
+        {data.guest && <GuestRow guest={data.guest} />}
       </CardContent>
     </Card>
+  );
+}
+
+/** The bot's own team. It plays along without a rank, so it sits apart from the table. */
+function GuestRow({ guest }: { guest: GuestStanding }) {
+  const chipInfo = getChipInfo(guest.chip);
+  return (
+    <Link
+      href={`/bot?gw=${guest.gw}`}
+      className="mt-3 flex items-center rounded-lg border border-dashed border-purple-500/40 bg-purple-950/20 px-3 py-2 text-sm text-white transition-colors hover:bg-purple-900/30"
+    >
+      <div className="w-9 flex justify-center shrink-0">
+        <Bot className="h-4 w-4 text-purple-300" aria-label="Guest" />
+      </div>
+      <div className="flex-1 min-w-0 ml-2">
+        <div className="font-semibold truncate leading-tight">{guest.teamName}</div>
+        <div className="flex items-center gap-1.5 flex-wrap text-xs text-white/60 leading-tight">
+          <span>Guest · ahead of {guest.beat} of {guest.managers}</span>
+          {guest.captain && (
+            <span className="text-yellow-400 flex items-center">
+              <Star className="h-2.5 w-2.5 mr-0.5 fill-yellow-400 shrink-0" />
+              <span className="font-medium">C · {guest.captain}</span>
+            </span>
+          )}
+          {chipInfo && <ChipBadge abbr={chipInfo.abbr} label={chipInfo.label} color={chipInfo.color} />}
+        </div>
+      </div>
+      <div className="w-14 text-right shrink-0">
+        <div className="text-xs text-white/50">GW{guest.gw}</div>
+        <div className="font-semibold tabular-nums">{formatPoints(guest.netPoints)}</div>
+      </div>
+      <div className="w-20 text-right shrink-0">
+        <div className="text-xs text-white/50">Since GW{guest.since}</div>
+        <div className="font-bold tabular-nums">{formatPoints(guest.total)}</div>
+      </div>
+    </Link>
   );
 }
 
