@@ -57,7 +57,7 @@ describe("building a squad", () => {
     expect(squadProblem(squad)).toBeNull();
     expect(cost(squad)).toBeLessThanOrEqual(SQUAD_BUDGET);
     expect(buildSquad(makePool(), SQUAD_BUDGET, null)).toEqual(squad);
-  });
+  }, 20_000); // Builds two squads, which takes close to the default 5 seconds.
 
   it("spends on the bench when Bench Boost counts it", () => {
     const boosted = bestSquad("bboost");
