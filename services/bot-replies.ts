@@ -328,6 +328,7 @@ export function helpText(): string {
     "/roast [name] — a roast, by default for the last Qitawrari of the week",
     "/iam [your FPL name] — tell me once which team is yours, and \"my team\" works from then on",
     "/who — who I know, and who I don't yet",
+    "I remember the past year of this chat, so watch what you predict",
     `Chip labels: ${chipDisplayOrder.map((n) => `${CHIP_ABBR[n]} ${chipLabel(n)}`).join(", ")}`,
     'Predicted points: <a href="https://fplcat.com">FPL Cat model</a> and <a href="https://onsidearena.com">Onside</a>',
   ].join("\n");

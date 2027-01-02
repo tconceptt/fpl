@@ -118,8 +118,36 @@ export async function addToCounter(key: string, amount: number, ttlSeconds: numb
   return total;
 }
 
-/** Test hook: forget every in-memory claim and state entry. */
+// --- Logs: entries kept in order of time ---
+
+const memLogs = new Map<string, Array<{ at: number; json: string }>>();
+
+/** Add entries. Adding the same one twice keeps one. The TTL covers the whole log and is refreshed on every write. */
+export async function appendToLog<T>(key: string, entries: Array<{ at: number; value: T }>, ttlSeconds: number): Promise<void> {
+  if (entries.length === 0) return;
+  const fullKey = KEY_PREFIX + key;
+  const redis = getRedis();
+  if (redis) {
+    const [first, ...rest] = entries.map((e) => ({ score: e.at, member: e.value }));
+    await redis.pipeline().zadd(fullKey, first, ...rest).expire(fullKey, ttlSeconds).exec();
+    return;
+  }
+  const log = new Map((memLogs.get(fullKey) ?? []).map((e) => [e.json, e]));
+  for (const e of entries) log.set(JSON.stringify(e.value), { at: e.at, json: JSON.stringify(e.value) });
+  memLogs.set(fullKey, [...log.values()].sort((a, b) => a.at - b.at));
+}
+
+/** The newest `count` entries, or all of them, oldest first. */
+export async function readLog<T>(key: string, count?: number): Promise<T[]> {
+  const fullKey = KEY_PREFIX + key;
+  const redis = getRedis();
+  if (redis) return redis.zrange<T[]>(fullKey, count === undefined ? 0 : -count, -1);
+  return (memLogs.get(fullKey) ?? []).slice(count === undefined ? 0 : -count).map((e) => JSON.parse(e.json) as T);
+}
+
+/** Test hook: forget every in-memory claim, state entry and log. */
 export function resetMemoryClaims(): void {
   memClaims.clear();
   memState.clear();
+  memLogs.clear();
 }

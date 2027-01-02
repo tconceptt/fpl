@@ -29,7 +29,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const ctx = (id: number, extra: Partial<CommandContext> = {}): CommandContext => ({ from: { id, first_name: `User${id}` }, repliedTo: null, repliedToUser: null, mentions: [], ...extra });
+const ctx = (id: number, extra: Partial<CommandContext> = {}): CommandContext => ({ from: { id, first_name: `User${id}` }, repliedTo: null, repliedToUser: null, repliedToText: null, mentions: [], messageId: null, ...extra });
 const iam = (id: number, arg: string | null) => handleBotCommand({ command: "iam", arg }, ctx(id));
 const entryOf = async (id: number) => (await loadLinks())[id]?.entry;
 

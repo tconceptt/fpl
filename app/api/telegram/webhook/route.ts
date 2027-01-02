@@ -2,8 +2,9 @@
  * Telegram webhook (Phase 5.3). Registered with `setWebhook` and a
  * `secret_token`; every update must carry that token in
  * `X-Telegram-Bot-Api-Secret-Token`. Only messages from the league group
- * (`TELEGRAM_CHAT_ID`) are answered — anything else is acknowledged and
- * dropped so Telegram doesn't retry it.
+ * (`TELEGRAM_CHAT_ID`) are read — anything else is acknowledged and dropped
+ * so Telegram doesn't retry it. Every group message is saved for about a
+ * year, so the bot can follow and search the conversation (lib/chat-log.ts).
  *
  * Telegram gets its 200 at once and the reply is worked out in `after()`,
  * because an AI answer takes longer than Telegram waits before delivering
@@ -15,6 +16,7 @@ import { NextResponse, after } from "next/server";
 import { claimOnce } from "@/lib/bot-state";
 import { botUserId, botUsername, sendMessage, withTyping } from "@/lib/telegram";
 import { withUpstreamCounter, logTelemetry } from "@/lib/fpl/telemetry";
+import { rememberPost } from "@/services/chat-history";
 import { commandContext, handleBotCommand, parseMessage, type IncomingMessage, type ParsedCommand } from "@/services/bot";
 
 export const maxDuration = 60;
@@ -26,6 +28,7 @@ interface TelegramUpdate {
   update_id?: number;
   message?: IncomingMessage & {
     message_id: number;
+    date?: number;
     chat: { id: number | string; type: string };
   };
 }
@@ -84,12 +87,16 @@ export async function POST(request: Request) {
   const mayMention = message.text?.includes("@") && !message.text.startsWith("/");
   const parsed = parseMessage(message, { id: botId, username: mayMention ? await botUsername() : null });
   if (!parsed) {
+    after(() => rememberPost(message));
     return NextResponse.json({ ok: true, ignored: "not addressed to the bot" });
   }
   if (!(await firstDelivery(update.update_id))) {
     return NextResponse.json({ ok: true, ignored: "duplicate" });
   }
 
-  after(() => reply(message, parsed, botId));
+  after(async () => {
+    await rememberPost(message);
+    await reply(message, parsed, botId);
+  });
   return NextResponse.json({ ok: true, command: parsed.command });
 }

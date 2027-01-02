@@ -8,6 +8,8 @@
  * release their once-only claim.
  */
 
+import { rememberChat } from "@/lib/chat-log";
+
 const MAX_MESSAGE_LENGTH = 4096;
 const MAX_ATTEMPTS = 3;
 
@@ -25,6 +27,11 @@ export function telegramConfigured(): boolean {
 /** Escape the three characters Telegram's HTML parse mode treats specially. */
 export function escapeHtml(text: string): string {
   return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** What the reader sees of a message in Telegram's HTML: no tags, and the escaped characters back. */
+export function htmlToText(html: string): string {
+  return html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
 /**
@@ -57,7 +64,8 @@ interface TelegramErrorBody {
   parameters?: { retry_after?: number };
 }
 
-async function postChunk(token: string, body: Record<string, unknown>): Promise<void> {
+/** Returns the id Telegram gave the message, if it said. */
+async function postChunk(token: string, body: Record<string, unknown>): Promise<number | null> {
   let lastError: unknown;
 
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
@@ -67,7 +75,11 @@ async function postChunk(token: string, body: Record<string, unknown>): Promise<
       body: JSON.stringify(body),
     });
 
-    if (response.ok) return;
+    if (response.ok) {
+      // It is sent: an unreadable answer must not look like a failure and send it again.
+      const sent = (await response.json().catch(() => null)) as { result?: { message_id?: number } } | null;
+      return sent?.result?.message_id ?? null;
+    }
 
     let parsed: TelegramErrorBody = {};
     try {
@@ -105,7 +117,7 @@ export async function sendMessage(text: string, opts: SendMessageOptions = {}): 
 
   const chunks = splitMessage(text);
   for (let i = 0; i < chunks.length; i++) {
-    await postChunk(token, {
+    const id = await postChunk(token, {
       chat_id: chatId,
       text: chunks[i],
       parse_mode: "HTML",
@@ -114,6 +126,9 @@ export async function sendMessage(text: string, opts: SendMessageOptions = {}): 
       // Only the first chunk replies to the command; the rest just follow it.
       ...(i === 0 && opts.replyToMessageId ? { reply_to_message_id: opts.replyToMessageId } : {}),
     });
+    if (id !== null && String(chatId) === String(process.env.TELEGRAM_CHAT_ID)) {
+      await rememberChat({ id, at: Date.now(), userId: null, name: null, text: htmlToText(chunks[i]), replyTo: (i === 0 && opts.replyToMessageId) || null });
+    }
   }
 }
 
@@ -132,8 +147,11 @@ export async function botUsername(): Promise<string | null> {
   if (!token) return null;
   try {
     const response = await fetch(`https://api.telegram.org/bot${token}/getMe`, { signal: AbortSignal.timeout(5000) });
-    const body = (await response.json()) as { result?: { username?: string } };
+    const body = (await response.json()) as { result?: { username?: string; can_read_all_group_messages?: boolean } };
     cachedUsername = body.result?.username;
+    if (body.result?.can_read_all_group_messages === false) {
+      console.warn("[bot] Telegram's privacy mode is on: unless the bot is a group admin, it only gets messages addressed to it (docs/BOT.md)");
+    }
   } catch {
     // Not logged with its error: a failed fetch can carry the URL, token included.
     console.error("Telegram getMe failed");

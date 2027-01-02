@@ -82,7 +82,8 @@ function firstConsonant(sound: string): string | undefined {
   return [...sound].find((ch) => ch !== " " && !isVowel(ch));
 }
 
-function similarity(a: string, b: string): number {
+/** How alike two sounds (`soundOf`) are, 1 being the same. */
+export function similarity(a: string, b: string): number {
   if (Math.min(a.length, b.length) < MIN_LETTERS || firstConsonant(a) !== firstConsonant(b)) return 0;
   return 1 - distance(a, b) / Math.max(a.length, b.length);
 }

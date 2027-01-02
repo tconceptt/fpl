@@ -19,6 +19,9 @@ import { identify, loadLinks, nameMentions, ownerOf, saveLink, type Mention, typ
 import { aiConfigured } from "@/lib/ai";
 import { takeAllowance } from "@/lib/ai-usage";
 import { answerQuestion, managersCalled } from "@/services/ai-ask";
+import { recentChat } from "@/lib/chat-log";
+import { describePost, transcript, type PostedContent } from "@/services/chat-history";
+import { loadGroupMemory } from "@/services/group-memory";
 import { MAX_NAME_GUESSES } from "@/services/names";
 import { loadPreviewFacts, loadRoastFacts } from "@/services/ai-facts";
 import { recapStory, savedPreview, writePreview, writeRoast } from "@/services/ai-writer";
@@ -65,10 +68,10 @@ export function parseCommand(text: string | undefined): ParsedCommand | null {
 }
 
 /** The parts of a Telegram message the bot reads. */
-export interface IncomingMessage {
-  text?: string;
+export interface IncomingMessage extends PostedContent {
+  message_id?: number;
   from?: TelegramUser;
-  reply_to_message?: { text?: string; from?: TelegramUser };
+  reply_to_message?: PostedContent & { message_id?: number; from?: TelegramUser };
   entities?: Array<{ type: string; offset: number; length: number; user?: TelegramUser }>;
 }
 
@@ -95,25 +98,33 @@ export function parseMessage(message: IncomingMessage, bot: { id: number | null;
 }
 
 /**
- * Who asked, and what they were replying to. The Telegram accounts in it are
- * never sent to Claude, only the FPL managers they belong to.
+ * Who asked, and what they were replying to. Accounts are not sent to Claude:
+ * people go by their FPL manager or, unlinked and in the chat history only,
+ * their first name.
  */
 export interface CommandContext {
   from: TelegramUser | null;
   /** The bot's own message being replied to. */
   repliedTo: string | null;
-  /** The person whose message is being replied to. Their text is not kept. */
+  /** The person whose message is being replied to. */
   repliedToUser: TelegramUser | null;
+  /** What that person's message said. */
+  repliedToText: string | null;
   mentions: Mention[];
+  /** The message itself, so the chat history can stop just before it. */
+  messageId: number | null;
 }
 
-const NO_CONTEXT: CommandContext = { from: null, repliedTo: null, repliedToUser: null, mentions: [] };
+const NO_CONTEXT: CommandContext = { from: null, repliedTo: null, repliedToUser: null, repliedToText: null, mentions: [], messageId: null };
 
 export function commandContext(message: IncomingMessage, botId: number | null): CommandContext {
   const parent = message.reply_to_message;
+  const toPerson = parent?.from && !parent.from.is_bot && parent.from.id !== botId;
   return {
     from: message.from ?? null,
-    repliedToUser: parent?.from && !parent.from.is_bot && parent.from.id !== botId ? parent.from : null,
+    messageId: message.message_id ?? null,
+    repliedToUser: toPerson ? parent.from! : null,
+    repliedToText: toPerson ? describePost(parent)?.slice(0, MAX_REPLIED_TO) ?? null : null,
     mentions: (message.entities ?? []).flatMap((en) =>
       en.type === "text_mention" && en.user ? [{ text: message.text?.slice(en.offset, en.offset + en.length) ?? "", user: en.user }] : []
     ),
@@ -123,6 +134,8 @@ export function commandContext(message: IncomingMessage, botId: number | null): 
 
 const MAX_QUESTION = 500;
 const MAX_REPLIED_TO = 2000;
+/** Messages given with every question. The bot can look further back itself. */
+const CHAT_SHOWN = 40;
 /** How long a question waits for the league before it is answered without it. */
 const LEAGUE_TIMEOUT_MS = 10_000;
 /** Leaves room for FPL loading and the send inside the route's 60 seconds. */
@@ -202,15 +215,19 @@ async function ask(question: string | null, ctx: CommandContext, chat: boolean):
   const refused = await takeAllowance(ctx.from?.id ?? null);
   if (refused) return refused;
   const started = Date.now();
-  const [league, links] = await Promise.all([
+  const [league, links, history, memory] = await Promise.all([
     // Small talk and the bot's own team don't need it.
     within(getLeagueSnapshot(), LEAGUE_TIMEOUT_MS).catch((error) => {
       console.error("Answering without the league:", error);
       return null;
     }),
     loadLinks(),
+    recentChat(ctx.messageId, CHAT_SHOWN),
+    loadGroupMemory(),
   ]);
   const managers = league?.managers ?? [];
+  const members = memory?.members ?? [];
+  const called = (user: TelegramUser | null) => members.find((m) => m.userId === user?.id)?.name ?? null;
   const answer = await answerQuestion(
     {
       league,
@@ -220,6 +237,11 @@ async function ask(question: string | null, ctx: CommandContext, chat: boolean):
       asker: identify(ctx.from, managers, links),
       links,
       repliedToPerson: ctx.repliedToUser?.id === ctx.from?.id ? null : identify(ctx.repliedToUser, managers, links),
+      repliedToText: ctx.repliedToText,
+      names: { asker: called(ctx.from), repliedTo: called(ctx.repliedToUser) },
+      recentChat: transcript(history, { managers, links, members }),
+      memory,
+      messageId: ctx.messageId,
     },
     Math.max(1, AI_TIMEOUT_MS - (Date.now() - started))
   );
