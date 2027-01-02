@@ -92,6 +92,23 @@ export interface SeasonFixture {
   team_a_difficulty: number;
 }
 
+/** A match in the season-long list with its score so far and who did what. */
+export interface Match {
+  id: number;
+  event: number | null;
+  kickoff_time: string | null;
+  started: boolean;
+  finished: boolean;
+  finished_provisional: boolean;
+  minutes: number;
+  team_h: number;
+  team_a: number;
+  team_h_score: number | null;
+  team_a_score: number | null;
+  /** Only goals, assists, own goals, red cards and missed penalties. */
+  stats: FixtureStat[];
+}
+
 /** The season figures used for advice. Kept out of `BootstrapPlayer`, which every page loads. */
 export interface PlayerSeasonStats {
   id: number;

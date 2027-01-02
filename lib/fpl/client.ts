@@ -28,6 +28,7 @@ import type {
   LiveGameweekData,
   PlayerMatchStats,
   PlayerSeasonStats,
+  Match,
   SeasonFixture,
   SlimBootstrap,
   TeamDetails,
@@ -310,6 +311,28 @@ export async function allFixtures(): Promise<SeasonFixture[]> {
     team_a_score: f.team_a_score,
     team_h_difficulty: f.team_h_difficulty,
     team_a_difficulty: f.team_a_difficulty,
+  }));
+}
+
+const MATCH_STATS = new Set(["goals_scored", "assists", "own_goals", "red_cards", "penalties_missed"]);
+
+/** Every match of the season. The same file as `allFixtures`, kept apart because this copy has to be fresh. */
+export async function matches(): Promise<Match[]> {
+  const raw = await fetchJson<Match[]>(fplApiRoutes.allFixtures);
+  return raw.map((f) => ({
+    id: f.id,
+    event: f.event,
+    kickoff_time: f.kickoff_time,
+    // Null rather than false for a match without a date.
+    started: f.started === true,
+    finished: f.finished,
+    finished_provisional: f.finished_provisional,
+    minutes: f.minutes,
+    team_h: f.team_h,
+    team_a: f.team_a,
+    team_h_score: f.team_h_score,
+    team_a_score: f.team_a_score,
+    stats: f.stats.filter((s) => MATCH_STATS.has(s.identifier) && s.h.length + s.a.length > 0),
   }));
 }
 

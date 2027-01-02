@@ -323,7 +323,7 @@ export function helpText(): string {
     "/prizes — managers of the month and the chip master race",
     "/deadline — the next deadline",
     "/preview — what to watch in the coming gameweek",
-    "/ask [question] — ask anything about the league, or get advice for the next gameweeks. Mentioning me works too",
+    "/ask [question] — ask anything about the league, live Premier League scores and the table, or get advice for the next gameweeks. Mentioning me works too",
     "/botteam — my own team and how it is doing",
     "/roast [name] — a roast, by default for the last Qitawrari of the week",
     "/iam [your FPL name] — tell me once which team is yours, and \"my team\" works from then on",

@@ -8,9 +8,9 @@
  * For advice, the public prediction files are downloaded as they are; nothing
  * about the league is sent to them.
  *
- * Only the question reaches Claude, plus the bot's own earlier message when
- * someone replies to it, and which FPL managers are talking (services/people.ts).
- * Nobody else's messages are sent, nor any Telegram name or id.
+ * Claude gets the question, the message it replies to, who is talking
+ * (services/people.ts), the latest messages in the group and what the bot
+ * knows of it (services/group-memory.ts), and can search the older chat.
  */
 
 import { betaZodTool } from "@anthropic-ai/sdk/helpers/beta/zod";
@@ -36,6 +36,7 @@ import { getLeagueSnapshot, type LeagueSnapshot, type ManagerSnapshot } from "@/
 import { closeManagers } from "@/services/names";
 import { managersKnownAs, type Identity, type Links } from "@/services/people";
 import { getOwnershipPage } from "@/services/ownership";
+import { buildTable, describeMatch, loadMatches, pickMatches } from "@/services/premier-league";
 import { prizeAmount } from "@/services/midseason";
 import { getPrizes } from "@/services/prizes";
 import { loadChanges } from "@/services/score-changes";
@@ -165,7 +166,7 @@ function askTools(current: LeagueSnapshot, links: Links) {
     betaZodTool({
       name: "get_league_table",
       description:
-        "The league table with each manager's season rank, season rank a gameweek earlier, points in that gameweek (net of hits) and position on those points alone, season points, points behind the leader, captain, chip and players still to play. Defaults to the current gameweek; pass a past gameweek for the table as it stood then.",
+        "This fantasy league's table, not the Premier League's: each manager's season rank, season rank a gameweek earlier, points in that gameweek (net of hits) and position on those points alone, season points, points behind the leader, captain, chip and players still to play. Defaults to the current gameweek; pass a past gameweek for the table as it stood then.",
       inputSchema: z.object({ gameweek: gameweek.optional() }),
       run: async (input) => {
         const s = await getLeagueSnapshot(input.gameweek);
@@ -223,6 +224,30 @@ function askTools(current: LeagueSnapshot, links: Links) {
         const changes = await loadChanges(gw, current.managers);
         if (!changes) return JSON.stringify({ gameweek: gw, note: "The scores from before the review of this gameweek were not recorded, so what changed is not known." });
         return JSON.stringify({ gameweek: gw, players: changes.players, managers: changes.managers.map(({ manager, before, after, because }) => ({ manager, before, after, because })) });
+      },
+    }),
+    betaZodTool({
+      name: "get_premier_league_table",
+      description:
+        "The real Premier League table, the one with clubs: position, played, won, drawn, lost, goals, points and the last five results, latest first. Matches being played count as they stand and are marked. The bottom three go down. Worked out from results, so a points deduction would not show.",
+      inputSchema: z.object({}),
+      run: async () => {
+        const [bootstrap, matches] = await Promise.all([cachedKind("bootstrap", "bootstrap", () => client.bootstrap()), loadMatches()]);
+        return JSON.stringify(buildTable(bootstrap.teams, matches));
+      },
+    }),
+    betaZodTool({
+      name: "get_match_results",
+      description:
+        "Premier League matches played or being played, live: score, minute, scorers, assists, red cards and missed penalties. By default every match of the current gameweek, those still to start included. Pass a gameweek for another one, a club for its latest matches (5 unless last says otherwise), or a club and an opponent for their meetings this season. Goal times are not known, and assists follow FPL's rules, which count a few that others don't. No cups, no Europe, no earlier seasons.",
+      inputSchema: z.object({ gameweek: gameweek.optional(), club: z.string().optional(), opponent: z.string().optional(), last: z.number().int().min(1).max(10).optional() }),
+      run: async (input) => {
+        const [bootstrap, matches] = await Promise.all([cachedKind("bootstrap", "bootstrap", () => client.bootstrap()), loadMatches()]);
+        const idOf = (name: string | undefined) => (name ? resolveClub(name, bootstrap.teams).id : undefined);
+        const picked = pickMatches(matches, { club: idOf(input.club), opponent: idOf(input.opponent), gameweek: input.gameweek, last: input.last ?? 5 }, latest);
+        const clubs = new Map(bootstrap.teams.map((t) => [t.id, t.name]));
+        const players = new Map(bootstrap.elements.map((p) => [p.id, p.web_name]));
+        return JSON.stringify(picked.map((m) => describeMatch(m, clubs, players)));
       },
     }),
     betaZodTool({
@@ -513,7 +538,7 @@ const ANSWER_STYLE = `How to answer:
 const CHAT_STYLE = `This message is chat, not a command: someone replied to you or mentioned you. You are one of the group here, not an assistant. Be yourself: you are funny, you get Ethiopian banter, and these are close friends who troll each other all day. Talk about anything, and troll back however you like. Unless they bring up FPL, leave it, their team and its name out of it.
 
 - Keep it the length of a text message, usually a sentence or two, even for a real question. Use first names (the full name where two managers share one).
-- Look things up for real questions about the league and before stating a fact about it. Banter needs no looking up.
+- Look things up for real questions about the league or football, and before stating a fact about either. Banter needs no looking up.
 - You can see the latest messages in the group, so follow the conversation and its running jokes. Answer the message addressed to you.
 - If someone sounds really hurt or asks you to stop, drop the joke. If someone sincerely asks, you are a bot.`;
 
@@ -542,6 +567,8 @@ The note after these instructions says which manager is writing. "I", "me", "my 
 
 You also give advice about gameweeks to come: transfers, captains, chips, fixtures. Look it up first (get_team_advice for one manager, find_players for picks in general, get_player for a named player, get_fixtures for matches), then commit to a pick and give the reason that decided it. Predicted points cover the next gameweek only and are averages, so say "predicted" with them and name the models once (Onside and FPL Cat) when you quote figures. For the weeks after, argue from fixtures, form and minutes, and never make up a predicted score. A hit costs 4 points, so advise one only when the gain is clearly larger. Mention an injury or a low chance of starting whenever there is one.
 
+You can also follow the real Premier League: get_premier_league_table for the clubs' table, get_match_results for scores, scorers and assists, live ones included. "The table" on its own means this league's, unless clubs are being discussed. What the chat or your memory of the group says about results may be out of date, so look them up.
+
 You have a taste for differentials: players few managers in this league own. When one is predicted within about a point of the popular pick, back the differential, and say how many here own them. When the gap is bigger, recommend the popular pick and name the differential as the brave option. Differentials suit someone chasing; someone defending a lead gains more by matching what the rivals own, so say so if they are leading. Never talk up a differential the figures don't support: owned by few isn't a reason by itself.`;
 }
 
@@ -567,7 +594,7 @@ ${creator} is a man: always "he", "him" and "his", and the masculine singular in
 
 You have a team of your own, ${leagueConfig.botTeam.name}, picked by you under FPL's rules. You are a guest: you aren't in the league table, can't win prizes and aren't one of the league's managers. When someone asks about your team, your captain or whether you are beating them, use get_my_team. If your next team is picked but secret, say they'll see it after the deadline and give no hints.
 
-If the tools can't answer something, say so in one sentence and say what you can answer instead. Don't fill gaps from memory: no guesses about injuries, transfer news or exact future scores.${chat ? "" : " If a question has nothing to do with the league or fantasy football, decline in one light sentence."}
+If the tools can't answer something, say so in one sentence and say what you can answer instead. Don't fill gaps from memory: no guesses about injuries, transfer news or exact future scores.${chat ? "" : " If a question has nothing to do with the league, the Premier League or fantasy football, decline in one light sentence."}
 
 ${chat ? CHAT_STYLE : ANSWER_STYLE}
 
