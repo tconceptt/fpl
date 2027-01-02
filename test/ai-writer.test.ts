@@ -166,7 +166,7 @@ describe("limits", () => {
   it("prices each model, and unknown ones as Opus", () => {
     const usage = { input_tokens: 1000, output_tokens: 1000 };
     expect(costMicroUsd(WRITER_MODEL, usage)).toBe(24_000);
-    expect(costMicroUsd(CHAT_MODEL, usage)).toBe(12_000);
+    expect(costMicroUsd(CHAT_MODEL, usage)).toBe(24_000);
     expect(costMicroUsd(ASK_MODEL, usage)).toBe(600);
     expect(costMicroUsd("something-else", usage)).toBe(24_000);
   });

@@ -9,9 +9,9 @@ import { addToCounter, getState } from "@/lib/bot-state";
 import { costMicroUsd, type TokenUsage } from "@/lib/ai";
 import { dayKey, monthOf } from "@/lib/time";
 
-export const DAILY_LIMIT_PER_PERSON = 20;
+export const DAILY_LIMIT_PER_PERSON = 30;
 export const DAILY_LIMIT_GROUP = 120;
-const DEFAULT_MONTHLY_BUDGET_USD = 20;
+const DEFAULT_MONTHLY_BUDGET_USD = 40;
 /** Kept back from commands so a chatty month can't cost the group its recaps. */
 const RECAP_RESERVE_USD = 0.5;
 /** Chat replies use the wittier, dearer model until this share of the month's budget is spent, then the cheap one. */

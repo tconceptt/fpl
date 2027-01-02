@@ -622,7 +622,7 @@ export async function answerQuestion(input: AskInput, timeoutMs: number, now: Da
         ...(witty
           ? {
               model: CHAT_MODEL,
-              output_config: { effort: "low" as const },
+              output_config: { effort: "medium" as const },
               // If a safety check declines, the API retries on another model in the same call.
               betas: ["server-side-fallback-2026-07-01" as const],
               fallbacks: "default" as const,

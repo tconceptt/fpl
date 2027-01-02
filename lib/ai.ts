@@ -1,5 +1,5 @@
 /**
- * The bot's one door to Claude. Three models: `WRITER_MODEL` writes the pieces
+ * The bot's one door to Claude. Three roles: `WRITER_MODEL` writes the pieces
  * people read for fun (recap story, roast, preview), `ASK_MODEL` answers
  * questions by calling league tools, where volume matters more than prose,
  * and `CHAT_MODEL` does the same for replies in the group's own tone, where
@@ -13,7 +13,7 @@ import Anthropic from "@anthropic-ai/sdk";
 
 export const WRITER_MODEL = "claude-opus-5-6";
 export const ASK_MODEL = "claude-haiku-5-5";
-export const CHAT_MODEL = "claude-sonnet-5-6";
+export const CHAT_MODEL = "claude-opus-5-6";
 
 let clientSingleton: Anthropic | undefined;
 
@@ -42,8 +42,8 @@ interface Price {
 
 const OPUS_PRICE: Price = { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 };
 const PRICES: Record<string, Price> = {
+  // Also CHAT_MODEL, which is the same model.
   [WRITER_MODEL]: OPUS_PRICE,
-  [CHAT_MODEL]: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   [ASK_MODEL]: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
 };
 
